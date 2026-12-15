@@ -92,6 +92,48 @@ Do not change this setting unless you have a good reason.
 Default is 10.
 
 .TP
+.BI "\-\-automation\-match\-threshold " percent
+Set the minimal similarity (in percent) between the device screen and a recorded screenshot for a replay check to pass.
+
+The similarity is the percentage of 16x16 blocks whose mean color matches.
+
+Default is 99.5.
+
+.TP
+.BI "\-\-automation\-play " dir
+Replay the actions recorded by \fB\-\-automation\-record\fR in the given directory, and verify that the device screen matches the recorded screenshots after each action.
+
+The replay stops at the first mismatch. Then scrcpy exits, with exit code 0 if all checks passed, 1 otherwise.
+
+Hardware decoding is disabled while replaying.
+
+.TP
+.BI "\-\-automation\-record " dir
+Record the clicks (taps, long presses and swipes) performed in the scrcpy window into the given directory, each action with a screenshot of its expected result page.
+
+The directory contains a script.json file describing the actions, and one image per action.
+
+Recording can be paused and resumed with MOD+a.
+
+Hardware decoding is disabled while recording.
+
+.TP
+.BI "\-\-automation\-settle\-delay " ms
+Set the delay to wait after an action before capturing its expected result page (the screenshot is captured earlier if a new action starts before the delay).
+
+Default is 1000.
+
+.TP
+.BI "\-\-automation\-report " dir
+Write the result of \fB\-\-automation\-play\fR to the given directory: a report.json file and, for a failed check, the actual screen and a diff image (mismatching blocks in red).
+
+.TP
+.BI "\-\-automation\-verify\-timeout " ms
+Set the maximum delay to wait, during \fB\-\-automation\-play\fR, for the device screen to match a recorded screenshot.
+
+Default is 5000.
+
+.TP
 .BI "\-b, \-\-video\-bit\-rate " value
 Encode the video at the given bit rate, expressed in bits/s. Unit suffixes are supported: '\fBK\fR' (x1000) and '\fBM\fR' (x1000000).
 
@@ -876,6 +918,10 @@ Open keyboard settings on the device (for HID keyboard only)
 .TP
 .B MOD+i
 Enable/disable FPS counter (print frames/second in logs)
+
+.TP
+.B MOD+a
+Pause/resume automation recording (with \-\-automation\-record)
 
 .TP
 .B Ctrl+click-and-move

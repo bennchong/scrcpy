@@ -8,6 +8,7 @@
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_keycode.h>
 
+#include "automation/action_recorder.h"
 #include "controller.h"
 #include "file_pusher.h"
 #include "options.h"
@@ -23,6 +24,9 @@ struct sc_input_manager {
     struct sc_key_processor *kp;
     struct sc_mouse_processor *mp;
     struct sc_gamepad_processor *gp;
+
+    // automation recorder (may be NULL)
+    struct sc_action_recorder *ar;
 
     bool camera;
 
@@ -57,6 +61,7 @@ struct sc_input_manager_params {
     struct sc_key_processor *kp;
     struct sc_mouse_processor *mp;
     struct sc_gamepad_processor *gp;
+    struct sc_action_recorder *ar; // may be NULL
     bool camera;
 
     struct sc_mouse_bindings mouse_bindings;

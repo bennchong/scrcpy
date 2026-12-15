@@ -45,6 +45,8 @@ Its features include:
  - physical [keyboard][hid-keyboard] and [mouse][hid-mouse] simulation (HID)
  - [gamepad](doc/gamepad.md) support
  - [OTG mode](doc/otg.md)
+ - [automation](doc/automation.md): record clicks with expected result
+   screenshots, replay them and verify the screens
  - and more…
 
 [hid-keyboard]: doc/keyboard.md#physical-keyboard-simulation
@@ -168,6 +170,7 @@ documented in the following pages:
  - [OTG](doc/otg.md)
  - [Camera](doc/camera.md)
  - [Video4Linux](doc/v4l2.md)
+ - [Automation](doc/automation.md)
  - [Shortcuts](doc/shortcuts.md)
 
 

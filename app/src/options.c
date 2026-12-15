@@ -125,6 +125,12 @@ const struct scrcpy_options scrcpy_options_default = {
     .flex_display = false,
     .ignore_video_encoder_constraints = false,
     .update_terminal_title = true,
+    .automation_record_dir = NULL,
+    .automation_settle_delay = SC_TICK_FROM_MS(1000),
+    .automation_play_dir = NULL,
+    .automation_report_dir = NULL,
+    .automation_match_threshold = 0.995f,
+    .automation_verify_timeout = SC_TICK_FROM_MS(5000),
 };
 
 enum sc_orientation

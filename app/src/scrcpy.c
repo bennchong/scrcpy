@@ -9,6 +9,8 @@
 #include <SDL3/SDL.h>
 
 #include "audio_player.h"
+#include "automation/action_player.h"
+#include "automation/action_recorder.h"
 #include "controller.h"
 #include "decoder.h"
 #include "demuxer.h"
@@ -62,6 +64,8 @@ struct scrcpy {
 #endif
     struct sc_controller controller;
     struct sc_file_pusher file_pusher;
+    struct sc_action_recorder action_recorder;
+    struct sc_action_player action_player;
 #ifdef HAVE_USB
     struct sc_usb usb;
     struct sc_aoa aoa;
@@ -123,6 +127,10 @@ event_loop(struct scrcpy *s, bool has_screen) {
             case SC_EVENT_TIME_LIMIT_REACHED:
                 LOGI("Time limit reached");
                 return SCRCPY_EXIT_SUCCESS;
+            case SC_EVENT_AUTOMATION_REPLAY_PASSED:
+                return SCRCPY_EXIT_SUCCESS;
+            case SC_EVENT_AUTOMATION_REPLAY_FAILED:
+                return SCRCPY_EXIT_FAILURE;
             case SDL_EVENT_QUIT:
                 LOGD("User requested to quit");
                 return SCRCPY_EXIT_SUCCESS;
@@ -379,6 +387,10 @@ scrcpy(struct scrcpy_options *options) {
     bool controller_initialized = false;
     bool controller_started = false;
     bool screen_initialized = false;
+    bool action_recorder_initialized = false;
+    bool action_recorder_started = false;
+    bool action_player_initialized = false;
+    bool action_player_started = false;
     bool timeout_initialized = false;
     bool timeout_started = false;
     bool disconnected = false;
@@ -457,6 +469,21 @@ scrcpy(struct scrcpy_options *options) {
     };
     if (!sc_server_init(&s->server, &params, &cbs, NULL)) {
         goto release;
+    }
+
+    if (options->automation_play_dir) {
+        // Load and validate the script before starting the server, to fail
+        // early without touching the device
+        struct sc_action_player_params ap_params = {
+            .dir = options->automation_play_dir,
+            .report_dir = options->automation_report_dir,
+            .match_threshold = options->automation_match_threshold,
+            .verify_timeout = options->automation_verify_timeout,
+        };
+        if (!sc_action_player_init(&s->action_player, &ap_params)) {
+            goto end;
+        }
+        action_player_initialized = true;
     }
 
 #ifdef _WIN32
@@ -793,6 +820,43 @@ aoa_complete:
     // There is a controller if and only if control is enabled
     assert(options->control == !!controller);
 
+    struct sc_action_recorder *ar = NULL;
+    if (options->automation_record_dir) {
+        // Validated by the CLI
+        assert(controller && options->video_playback);
+
+        struct sc_action_recorder_params ar_params = {
+            .dir = options->automation_record_dir,
+            .settle_delay = options->automation_settle_delay,
+        };
+        if (!sc_action_recorder_init(&s->action_recorder, &ar_params)) {
+            goto end;
+        }
+        action_recorder_initialized = true;
+
+        if (!sc_action_recorder_start(&s->action_recorder)) {
+            goto end;
+        }
+        action_recorder_started = true;
+
+        ar = &s->action_recorder;
+    }
+
+    struct sc_action_player *ap = NULL;
+    if (action_player_initialized) {
+        // Validated by the CLI
+        assert(controller && options->video);
+
+        // The player thread waits for the first frame before injecting
+        // anything
+        if (!sc_action_player_start(&s->action_player, controller)) {
+            goto end;
+        }
+        action_player_started = true;
+
+        ap = &s->action_player;
+    }
+
     if (options->window) {
         struct sc_screen_params screen_params = {
             .video = options->video_playback,
@@ -803,6 +867,7 @@ aoa_complete:
             .kp = kp,
             .mp = mp,
             .gp = gp,
+            .ar = ar,
             .mouse_bindings = options->mouse_bindings,
             .text_input = text_input,
             .legacy_paste = options->legacy_paste,
@@ -831,7 +896,8 @@ aoa_complete:
         screen_initialized = true;
     }
 
-    bool needs_video_decoder = options->video_playback;
+    // The automation player compares decoded frames, even without window
+    bool needs_video_decoder = options->video_playback || ap;
     bool needs_audio_decoder = options->audio_playback;
 #ifdef HAVE_V4L2
     needs_video_decoder |= !!options->v4l2_device;
@@ -856,6 +922,18 @@ aoa_complete:
 
         sc_packet_source_add_sink(&s->video_demuxer.packet_source,
                                   &s->video_decoder.packet_sink);
+
+        // The automation recorder and player receive the decoded frames
+        // directly (not delayed by the video buffer), to capture the current
+        // device screen
+        if (ar) {
+            sc_frame_source_add_sink(&s->video_decoder.frame_source,
+                                     &ar->frame_sink);
+        }
+        if (ap) {
+            sc_frame_source_add_sink(&s->video_decoder.frame_source,
+                                     &ap->frame_sink);
+        }
 
         if (!sc_decoder_start(&s->video_decoder)) {
             goto end;
@@ -1022,6 +1100,29 @@ aoa_complete:
     disconnected = ret == SCRCPY_EXIT_DISCONNECTED;
 
 end:
+    if (action_player_started) {
+        // Interrupt the replay (if still running), it must not inject events
+        // anymore once the controller is stopped
+        sc_action_player_stop(&s->action_player);
+        sc_action_player_join(&s->action_player);
+
+        // Quitting (or reaching --time-limit) before the end of the replay
+        // must not be reported as a success
+        if (ret == SCRCPY_EXIT_SUCCESS && sc_action_player_get_result(
+                    &s->action_player) != SC_AUTOMATION_REPLAY_PASSED) {
+            LOGE("Automation: replay not completed");
+            ret = SCRCPY_EXIT_FAILURE;
+        }
+    }
+
+    if (action_recorder_started) {
+        // Stop the automation recorder first, while the video stream is still
+        // running: it may wait for the settle delay to capture the expected
+        // result of the last action
+        sc_action_recorder_stop(&s->action_recorder);
+        sc_action_recorder_join(&s->action_recorder);
+    }
+
     if (timeout_started) {
         sc_timeout_stop(&s->timeout);
     }
@@ -1146,6 +1247,15 @@ end:
 
     if (audio_decoder_initialized) {
         sc_decoder_destroy(&s->audio_decoder);
+    }
+
+    // The action recorder is a frame sink of the video decoder, so it must be
+    // destroyed after the video decoder is joined
+    if (action_recorder_initialized) {
+        sc_action_recorder_destroy(&s->action_recorder);
+    }
+    if (action_player_initialized) {
+        sc_action_player_destroy(&s->action_player);
     }
 
     // Destroy the screen only after the video demuxer is guaranteed to be

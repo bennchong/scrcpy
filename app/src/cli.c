@@ -113,6 +113,12 @@ enum {
     OPT_NO_TERMINAL_TITLE,
     OPT_HWDEC,
     OPT_VD_NAME,
+    OPT_AUTOMATION_RECORD,
+    OPT_AUTOMATION_SETTLE_DELAY,
+    OPT_AUTOMATION_PLAY,
+    OPT_AUTOMATION_REPORT,
+    OPT_AUTOMATION_MATCH_THRESHOLD,
+    OPT_AUTOMATION_VERIFY_TIMEOUT,
 };
 
 struct sc_option {
@@ -251,6 +257,66 @@ static const struct sc_option options[] = {
                 "milliseconds).\n"
                 "Do not change this setting unless you have a good reason.\n"
                 "Default is 10.",
+    },
+    {
+        .longopt_id = OPT_AUTOMATION_MATCH_THRESHOLD,
+        .longopt = "automation-match-threshold",
+        .argdesc = "percent",
+        .text = "Set the minimal similarity (in percent) between the device "
+                "screen and a recorded screenshot for a replay check to "
+                "pass.\n"
+                "The similarity is the percentage of 16x16 blocks whose mean "
+                "color matches.\n"
+                "Default is 99.5.",
+    },
+    {
+        .longopt_id = OPT_AUTOMATION_PLAY,
+        .longopt = "automation-play",
+        .argdesc = "dir",
+        .text = "Replay the actions recorded by --automation-record in the "
+                "given directory, and verify that the device screen matches "
+                "the recorded screenshots after each action.\n"
+                "The replay stops at the first mismatch. Then scrcpy exits, "
+                "with exit code 0 if all checks passed, 1 otherwise.\n"
+                "Hardware decoding is disabled while replaying.",
+    },
+    {
+        .longopt_id = OPT_AUTOMATION_RECORD,
+        .longopt = "automation-record",
+        .argdesc = "dir",
+        .text = "Record the clicks (taps, long presses and swipes) performed "
+                "in the scrcpy window into the given directory, each action "
+                "with a screenshot of its expected result page.\n"
+                "The directory contains a script.json file describing the "
+                "actions, and one image per action.\n"
+                "Recording can be paused and resumed with MOD+a.\n"
+                "Hardware decoding is disabled while recording.",
+    },
+    {
+        .longopt_id = OPT_AUTOMATION_REPORT,
+        .longopt = "automation-report",
+        .argdesc = "dir",
+        .text = "Write the result of --automation-play to the given "
+                "directory: a report.json file and, for a failed check, the "
+                "actual screen and a diff image (mismatching blocks in "
+                "red).",
+    },
+    {
+        .longopt_id = OPT_AUTOMATION_SETTLE_DELAY,
+        .longopt = "automation-settle-delay",
+        .argdesc = "ms",
+        .text = "Set the delay to wait after an action before capturing its "
+                "expected result page (the screenshot is captured earlier if "
+                "a new action starts before the delay).\n"
+                "Default is 1000.",
+    },
+    {
+        .longopt_id = OPT_AUTOMATION_VERIFY_TIMEOUT,
+        .longopt = "automation-verify-timeout",
+        .argdesc = "ms",
+        .text = "Set the maximum delay to wait, during --automation-play, for "
+                "the device screen to match a recorded screenshot.\n"
+                "Default is 5000.",
     },
     {
         .shortopt = 'b',
@@ -1211,6 +1277,10 @@ static const struct sc_shortcut shortcuts[] = {
     {
         .shortcuts = { "MOD+i" },
         .text = "Enable/disable FPS counter (print frames/second in logs)",
+    },
+    {
+        .shortcuts = { "MOD+a" },
+        .text = "Pause/resume automation recording (with --automation-record)",
     },
     {
         .shortcuts = { "Ctrl+click-and-move" },
@@ -2307,6 +2377,76 @@ parse_time_limit(const char *s, sc_tick *tick) {
 }
 
 static bool
+parse_automation_settle_delay(const char *s, sc_tick *tick) {
+    long value;
+    bool ok = parse_integer_arg(s, &value, false, 0, 60000,
+                                "automation settle delay");
+    if (!ok) {
+        return false;
+    }
+
+    *tick = SC_TICK_FROM_MS(value);
+    return true;
+}
+
+static bool
+parse_automation_verify_timeout(const char *s, sc_tick *tick) {
+    long value;
+    bool ok = parse_integer_arg(s, &value, false, 0, 600000,
+                                "automation verify timeout");
+    if (!ok) {
+        return false;
+    }
+
+    *tick = SC_TICK_FROM_MS(value);
+    return true;
+}
+
+// Parse a percentage like "99" or "99.5" (independently of the locale)
+static bool
+parse_automation_match_threshold(const char *s, float *ratio) {
+    const char *c = s;
+    unsigned long integer = 0;
+    unsigned long frac = 0;
+    unsigned long frac_div = 1;
+    bool digits = false;
+
+    while (*c >= '0' && *c <= '9') {
+        if (integer <= 1000) {
+            integer = integer * 10 + (*c - '0');
+        }
+        digits = true;
+        ++c;
+    }
+
+    if (*c == '.') {
+        ++c;
+        while (*c >= '0' && *c <= '9') {
+            if (frac_div < 1000000) {
+                frac = frac * 10 + (*c - '0');
+                frac_div *= 10;
+            }
+            digits = true;
+            ++c;
+        }
+    }
+
+    if (!digits || *c) {
+        LOGE("Could not parse automation match threshold: %s", s);
+        return false;
+    }
+
+    float percent = integer + (float) frac / frac_div;
+    if (percent > 100) {
+        LOGE("Automation match threshold must be between 0 and 100: %s", s);
+        return false;
+    }
+
+    *ratio = percent / 100;
+    return true;
+}
+
+static bool
 parse_screen_off_timeout(const char *s, sc_tick *tick) {
     long value;
     // value in seconds, but must fit in 31 bits in milliseconds
@@ -2960,6 +3100,33 @@ parse_args_with_getopt(struct scrcpy_cli_args *args, int argc, char *argv[],
             case OPT_START_APP:
                 opts->start_app = optarg;
                 break;
+            case OPT_AUTOMATION_RECORD:
+                opts->automation_record_dir = optarg;
+                break;
+            case OPT_AUTOMATION_SETTLE_DELAY:
+                if (!parse_automation_settle_delay(
+                        optarg, &opts->automation_settle_delay)) {
+                    return false;
+                }
+                break;
+            case OPT_AUTOMATION_PLAY:
+                opts->automation_play_dir = optarg;
+                break;
+            case OPT_AUTOMATION_REPORT:
+                opts->automation_report_dir = optarg;
+                break;
+            case OPT_AUTOMATION_MATCH_THRESHOLD:
+                if (!parse_automation_match_threshold(
+                        optarg, &opts->automation_match_threshold)) {
+                    return false;
+                }
+                break;
+            case OPT_AUTOMATION_VERIFY_TIMEOUT:
+                if (!parse_automation_verify_timeout(
+                        optarg, &opts->automation_verify_timeout)) {
+                    return false;
+                }
+                break;
             case OPT_SCREEN_OFF_TIMEOUT:
                 if (!parse_screen_off_timeout(optarg,
                                               &opts->screen_off_timeout)) {
@@ -3086,7 +3253,7 @@ validate_args(struct scrcpy_cli_args *args) {
     }
 
     if (opts->video && !opts->video_playback && !opts->record_filename
-            && !v4l2) {
+            && !v4l2 && !opts->automation_play_dir) {
         LOGI("No video playback, no recording, no V4L2 sink: video disabled");
         opts->video = false;
     }
@@ -3116,6 +3283,91 @@ validate_args(struct scrcpy_cli_args *args) {
             opts->audio_buffer = SC_TICK_FROM_MS(120);
         } else {
             opts->audio_buffer = SC_TICK_FROM_MS(50);
+        }
+    }
+
+    if (opts->automation_record_dir) {
+        if (otg) {
+            LOGE("--automation-record is not available in OTG mode");
+            return false;
+        }
+        if (!opts->control) {
+            LOGE("--automation-record is incompatible with -n/--no-control");
+            return false;
+        }
+        if (!opts->video_playback) {
+            LOGE("--automation-record requires video playback");
+            return false;
+        }
+        if (opts->video_source != SC_VIDEO_SOURCE_DISPLAY) {
+            LOGE("--automation-record requires --video-source=display");
+            return false;
+        }
+        if (opts->hwdec_mode != SC_HWDEC_MODE_DISABLED) {
+            // The screenshots are converted from software frames
+            if (opts->hwdec_mode != SC_HWDEC_MODE_AUTO) {
+                LOGE("Hardware decoding is not compatible with "
+                     "--automation-record");
+                return false;
+            }
+            LOGI("Automation recording enabled, hardware decoding disabled");
+            opts->hwdec_mode = SC_HWDEC_MODE_DISABLED;
+        }
+    } else if (opts->automation_settle_delay
+                != scrcpy_options_default.automation_settle_delay) {
+        LOGE("--automation-settle-delay requires --automation-record");
+        return false;
+    }
+
+    if (opts->automation_play_dir) {
+        if (opts->automation_record_dir) {
+            LOGE("--automation-play and --automation-record are mutually "
+                 "exclusive");
+            return false;
+        }
+        if (otg) {
+            LOGE("--automation-play is not available in OTG mode");
+            return false;
+        }
+        if (!opts->control) {
+            LOGE("--automation-play is incompatible with -n/--no-control");
+            return false;
+        }
+        if (!opts->video) {
+            LOGE("--automation-play requires video");
+            return false;
+        }
+        if (opts->video_source != SC_VIDEO_SOURCE_DISPLAY) {
+            LOGE("--automation-play requires --video-source=display");
+            return false;
+        }
+        if (opts->hwdec_mode != SC_HWDEC_MODE_DISABLED) {
+            // The screenshots are compared with software frames
+            if (opts->hwdec_mode != SC_HWDEC_MODE_AUTO) {
+                LOGE("Hardware decoding is not compatible with "
+                     "--automation-play");
+                return false;
+            }
+            if (opts->video_playback) {
+                LOGI("Automation replay enabled, hardware decoding disabled");
+            }
+            opts->hwdec_mode = SC_HWDEC_MODE_DISABLED;
+        }
+    } else {
+        const struct scrcpy_options *def = &scrcpy_options_default;
+        if (opts->automation_report_dir) {
+            LOGE("--automation-report requires --automation-play");
+            return false;
+        }
+        if (opts->automation_match_threshold
+                != def->automation_match_threshold) {
+            LOGE("--automation-match-threshold requires --automation-play");
+            return false;
+        }
+        if (opts->automation_verify_timeout
+                != def->automation_verify_timeout) {
+            LOGE("--automation-verify-timeout requires --automation-play");
+            return false;
         }
     }
 
@@ -3300,6 +3552,13 @@ validate_args(struct scrcpy_cli_args *args) {
     if (opts->mouse_input_mode != SC_MOUSE_INPUT_MODE_SDK
             && !opts->mouse_hover) {
         LOGE("--no-mouse-hover is specific to --mouse=sdk");
+        return false;
+    }
+
+    if (opts->automation_record_dir
+            && opts->mouse_input_mode != SC_MOUSE_INPUT_MODE_SDK) {
+        // UHID and AOA mice work in relative mode (no absolute positions)
+        LOGE("--automation-record requires --mouse=sdk");
         return false;
     }
 
