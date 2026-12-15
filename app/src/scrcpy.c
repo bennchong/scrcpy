@@ -9,6 +9,7 @@
 #include <SDL3/SDL.h>
 
 #include "audio_player.h"
+#include "automation/action_recorder.h"
 #include "controller.h"
 #include "decoder.h"
 #include "demuxer.h"
@@ -62,6 +63,7 @@ struct scrcpy {
 #endif
     struct sc_controller controller;
     struct sc_file_pusher file_pusher;
+    struct sc_action_recorder action_recorder;
 #ifdef HAVE_USB
     struct sc_usb usb;
     struct sc_aoa aoa;
@@ -379,6 +381,8 @@ scrcpy(struct scrcpy_options *options) {
     bool controller_initialized = false;
     bool controller_started = false;
     bool screen_initialized = false;
+    bool action_recorder_initialized = false;
+    bool action_recorder_started = false;
     bool timeout_initialized = false;
     bool timeout_started = false;
     bool disconnected = false;
@@ -793,6 +797,28 @@ aoa_complete:
     // There is a controller if and only if control is enabled
     assert(options->control == !!controller);
 
+    struct sc_action_recorder *ar = NULL;
+    if (options->automation_record_dir) {
+        // Validated by the CLI
+        assert(controller && options->video_playback);
+
+        struct sc_action_recorder_params ar_params = {
+            .dir = options->automation_record_dir,
+            .settle_delay = options->automation_settle_delay,
+        };
+        if (!sc_action_recorder_init(&s->action_recorder, &ar_params)) {
+            goto end;
+        }
+        action_recorder_initialized = true;
+
+        if (!sc_action_recorder_start(&s->action_recorder)) {
+            goto end;
+        }
+        action_recorder_started = true;
+
+        ar = &s->action_recorder;
+    }
+
     if (options->window) {
         struct sc_screen_params screen_params = {
             .video = options->video_playback,
@@ -803,6 +829,7 @@ aoa_complete:
             .kp = kp,
             .mp = mp,
             .gp = gp,
+            .ar = ar,
             .mouse_bindings = options->mouse_bindings,
             .text_input = text_input,
             .legacy_paste = options->legacy_paste,
@@ -856,6 +883,13 @@ aoa_complete:
 
         sc_packet_source_add_sink(&s->video_demuxer.packet_source,
                                   &s->video_decoder.packet_sink);
+
+        if (ar) {
+            // Receive the decoded frames directly (not delayed by the video
+            // buffer), to capture the current device screen
+            sc_frame_source_add_sink(&s->video_decoder.frame_source,
+                                     &ar->frame_sink);
+        }
 
         if (!sc_decoder_start(&s->video_decoder)) {
             goto end;
@@ -1022,6 +1056,14 @@ aoa_complete:
     disconnected = ret == SCRCPY_EXIT_DISCONNECTED;
 
 end:
+    if (action_recorder_started) {
+        // Stop the automation recorder first, while the video stream is still
+        // running: it may wait for the settle delay to capture the expected
+        // result of the last action
+        sc_action_recorder_stop(&s->action_recorder);
+        sc_action_recorder_join(&s->action_recorder);
+    }
+
     if (timeout_started) {
         sc_timeout_stop(&s->timeout);
     }
@@ -1146,6 +1188,12 @@ end:
 
     if (audio_decoder_initialized) {
         sc_decoder_destroy(&s->audio_decoder);
+    }
+
+    // The action recorder is a frame sink of the video decoder, so it must be
+    // destroyed after the video decoder is joined
+    if (action_recorder_initialized) {
+        sc_action_recorder_destroy(&s->action_recorder);
     }
 
     // Destroy the screen only after the video demuxer is guaranteed to be

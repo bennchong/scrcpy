@@ -6,6 +6,9 @@ src = [
     'src/adb/adb_tunnel.c',
     'src/audio_player.c',
     'src/audio_regulator.c',
+    'src/automation/action.c',
+    'src/automation/action_recorder.c',
+    'src/automation/screenshot.c',
     'src/cli.c',
     'src/clock.c',
     'src/compat.c',
@@ -274,6 +277,11 @@ if get_option('buildtype') == 'debug'
             'src/adb/adb_device.c',
             'src/adb/adb_parser.c',
             'src/util/str.c',
+            'src/util/strbuf.c',
+        ]],
+        ['test_automation', [
+            'tests/test_automation.c',
+            'src/automation/action.c',
             'src/util/strbuf.c',
         ]],
         ['test_binary', [

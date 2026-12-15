@@ -374,6 +374,8 @@ struct scrcpy_options {
     bool flex_display;
     bool ignore_video_encoder_constraints;
     bool update_terminal_title;
+    const char *automation_record_dir;
+    sc_tick automation_settle_delay;
 };
 
 extern const struct scrcpy_options scrcpy_options_default;

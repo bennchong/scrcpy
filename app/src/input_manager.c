@@ -28,6 +28,7 @@ sc_input_manager_init(struct sc_input_manager *im,
     im->kp = params->kp;
     im->mp = params->mp;
     im->gp = params->gp;
+    im->ar = params->ar;
     im->camera = params->camera;
 
     im->mouse_bindings = params->mouse_bindings;
@@ -645,6 +646,11 @@ sc_input_manager_process_key(struct sc_input_manager *im,
                         open_hard_keyboard_settings(im);
                     }
                     return;
+                case SDLK_A:
+                    if (im->ar && !shift && !repeat && down) {
+                        sc_action_recorder_toggle_pause(im->ar);
+                    }
+                    return;
             }
         }
 
@@ -948,6 +954,19 @@ sc_input_manager_process_mouse_button(struct sc_input_manager *im,
                                  : SC_POINTER_ID_MOUSE,
         .buttons_state = im->mouse_buttons_state,
     };
+
+    // Automation: record plain left-click gestures (taps, long presses and
+    // swipes). Multi-finger simulations (Ctrl/Shift) are not recorded.
+    if (im->ar && event->button == SDL_BUTTON_LEFT && !use_finger
+            && !im->mp->relative_mode) {
+        // Notify before injecting, so that the screenshot captured on press
+        // (the result of the previous action) cannot include this action
+        if (down) {
+            sc_action_recorder_on_press(im->ar, &evt.position);
+        } else {
+            sc_action_recorder_on_release(im->ar, &evt.position);
+        }
+    }
 
     assert(im->mp->ops->process_mouse_click);
     im->mp->ops->process_mouse_click(im->mp, &evt);

@@ -113,6 +113,8 @@ enum {
     OPT_NO_TERMINAL_TITLE,
     OPT_HWDEC,
     OPT_VD_NAME,
+    OPT_AUTOMATION_RECORD,
+    OPT_AUTOMATION_SETTLE_DELAY,
 };
 
 struct sc_option {
@@ -251,6 +253,27 @@ static const struct sc_option options[] = {
                 "milliseconds).\n"
                 "Do not change this setting unless you have a good reason.\n"
                 "Default is 10.",
+    },
+    {
+        .longopt_id = OPT_AUTOMATION_RECORD,
+        .longopt = "automation-record",
+        .argdesc = "dir",
+        .text = "Record the clicks (taps, long presses and swipes) performed "
+                "in the scrcpy window into the given directory, each action "
+                "with a screenshot of its expected result page.\n"
+                "The directory contains a script.json file describing the "
+                "actions, and one image per action.\n"
+                "Recording can be paused and resumed with MOD+a.\n"
+                "Hardware decoding is disabled while recording.",
+    },
+    {
+        .longopt_id = OPT_AUTOMATION_SETTLE_DELAY,
+        .longopt = "automation-settle-delay",
+        .argdesc = "ms",
+        .text = "Set the delay to wait after an action before capturing its "
+                "expected result page (the screenshot is captured earlier if "
+                "a new action starts before the delay).\n"
+                "Default is 1000.",
     },
     {
         .shortopt = 'b',
@@ -1211,6 +1234,10 @@ static const struct sc_shortcut shortcuts[] = {
     {
         .shortcuts = { "MOD+i" },
         .text = "Enable/disable FPS counter (print frames/second in logs)",
+    },
+    {
+        .shortcuts = { "MOD+a" },
+        .text = "Pause/resume automation recording (with --automation-record)",
     },
     {
         .shortcuts = { "Ctrl+click-and-move" },
@@ -2307,6 +2334,19 @@ parse_time_limit(const char *s, sc_tick *tick) {
 }
 
 static bool
+parse_automation_settle_delay(const char *s, sc_tick *tick) {
+    long value;
+    bool ok = parse_integer_arg(s, &value, false, 0, 60000,
+                                "automation settle delay");
+    if (!ok) {
+        return false;
+    }
+
+    *tick = SC_TICK_FROM_MS(value);
+    return true;
+}
+
+static bool
 parse_screen_off_timeout(const char *s, sc_tick *tick) {
     long value;
     // value in seconds, but must fit in 31 bits in milliseconds
@@ -2960,6 +3000,15 @@ parse_args_with_getopt(struct scrcpy_cli_args *args, int argc, char *argv[],
             case OPT_START_APP:
                 opts->start_app = optarg;
                 break;
+            case OPT_AUTOMATION_RECORD:
+                opts->automation_record_dir = optarg;
+                break;
+            case OPT_AUTOMATION_SETTLE_DELAY:
+                if (!parse_automation_settle_delay(
+                        optarg, &opts->automation_settle_delay)) {
+                    return false;
+                }
+                break;
             case OPT_SCREEN_OFF_TIMEOUT:
                 if (!parse_screen_off_timeout(optarg,
                                               &opts->screen_off_timeout)) {
@@ -3117,6 +3166,39 @@ validate_args(struct scrcpy_cli_args *args) {
         } else {
             opts->audio_buffer = SC_TICK_FROM_MS(50);
         }
+    }
+
+    if (opts->automation_record_dir) {
+        if (otg) {
+            LOGE("--automation-record is not available in OTG mode");
+            return false;
+        }
+        if (!opts->control) {
+            LOGE("--automation-record is incompatible with -n/--no-control");
+            return false;
+        }
+        if (!opts->video_playback) {
+            LOGE("--automation-record requires video playback");
+            return false;
+        }
+        if (opts->video_source != SC_VIDEO_SOURCE_DISPLAY) {
+            LOGE("--automation-record requires --video-source=display");
+            return false;
+        }
+        if (opts->hwdec_mode != SC_HWDEC_MODE_DISABLED) {
+            // The screenshots are converted from software frames
+            if (opts->hwdec_mode != SC_HWDEC_MODE_AUTO) {
+                LOGE("Hardware decoding is not compatible with "
+                     "--automation-record");
+                return false;
+            }
+            LOGI("Automation recording enabled, hardware decoding disabled");
+            opts->hwdec_mode = SC_HWDEC_MODE_DISABLED;
+        }
+    } else if (opts->automation_settle_delay
+                != scrcpy_options_default.automation_settle_delay) {
+        LOGE("--automation-settle-delay requires --automation-record");
+        return false;
     }
 
     if (opts->hwdec_mode != SC_HWDEC_MODE_DISABLED) {
@@ -3300,6 +3382,13 @@ validate_args(struct scrcpy_cli_args *args) {
     if (opts->mouse_input_mode != SC_MOUSE_INPUT_MODE_SDK
             && !opts->mouse_hover) {
         LOGE("--no-mouse-hover is specific to --mouse=sdk");
+        return false;
+    }
+
+    if (opts->automation_record_dir
+            && opts->mouse_input_mode != SC_MOUSE_INPUT_MODE_SDK) {
+        // UHID and AOA mice work in relative mode (no absolute positions)
+        LOGE("--automation-record requires --mouse=sdk");
         return false;
     }
 
