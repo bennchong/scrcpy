@@ -1,13 +1,17 @@
 # Automation
 
-scrcpy can record what you do in its window so that the scenario can be
-automated later. Each recorded action comes with a screenshot of the
-**expected result page**: what the device screen looked like once the action
-had taken effect.
+scrcpy can record what you do in its window, then replay it and check that the
+device reaches the same screens.
 
-_This is the first automation feature: recording clicks. Replaying a recording
-and checking the result screenshots are not implemented yet. The recording
-format is designed for that next step._
+Each recorded action comes with a screenshot of the **expected result page**:
+what the device screen looked like once the action had taken effect. On
+replay, scrcpy injects the same gestures and compares the device screen with
+these screenshots.
+
+```bash
+scrcpy --automation-record=my_scenario/   # record clicks
+scrcpy --automation-play=my_scenario/     # replay and verify
+```
 
 
 ## Record clicks
@@ -130,7 +134,164 @@ Screenshots are saved as PNG. If the FFmpeg library in use has no PNG encoder
 references the `.bmp` files.
 
 
+## Replay
+
+```bash
+scrcpy --automation-play=my_scenario/
+```
+
+scrcpy waits for the first video frame, then for each action of `script.json`:
+
+ 1. If the action has a `precondition_screenshot`, it waits until the screen
+    matches it.
+ 2. It injects the gesture: press at `start`, then for a swipe, moves
+    interpolated from `start` to `end` over `duration_ms`, and release at
+    `end`. A tap or long press is held for its recorded `duration_ms`.
+ 3. It waits until the screen matches the `expected_screenshot`.
+
+The replay stops at the first check that fails. When it is complete, scrcpy
+exits:
+
+| Exit code | Meaning |
+|-----------|---------|
+| 0 | all the checks passed |
+| 1 | a check failed, or the replay was interrupted (window closed, <kbd>Ctrl</kbd>+<kbd>c</kbd>, `--time-limit` reached) or another error occurred |
+| 2 | the device disconnected |
+
+While replaying, you can see the device in the scrcpy window as usual. Avoid
+interacting with it, since that would interfere with the replay. To replay
+without a window (for example in a CI job), add `--no-window`:
+
+```bash
+scrcpy --automation-play=my_scenario/ --no-window --no-audio
+```
+
+
+### Screenshot verification
+
+A check passes as soon as a video frame matches the screenshot. Each new frame
+is compared until one matches or the **verify timeout** expires (5 seconds by
+default), so a slow device has time to catch up:
+
+```bash
+scrcpy --automation-play=my_scenario/ --automation-verify-timeout=10000  # 10 seconds
+```
+
+The expected result is not checked immediately after the gesture. Doing so
+could match the screen _before_ the action took effect, for example when the
+action has no immediate visual feedback. scrcpy first waits the settle delay
+used during recording (`settle_delay_ms`). That is when the expected result
+was captured. If the next action was started sooner during recording, it waits
+only that time instead, so the replay is never slower than the recording.
+
+Images are compared by blocks of 16×16 pixels: a block matches if, for each
+color channel, its average differs by at most 24 (out of 255). This absorbs
+video compression artifacts and small rendering differences, but catches
+layout and content changes. The similarity is the percentage of matching
+blocks. A check passes if it is at least the **match threshold**, 99.5% by
+default:
+
+```bash
+scrcpy --automation-play=my_scenario/ --automation-match-threshold=98
+```
+
+Lower it if parts of the screen change between runs, such as the status bar
+clock, notifications or blinking cursors. On a typical phone screen, the
+status bar is a few percent of the blocks.
+
+The device screen does not need to have the same resolution as during
+recording: positions are scaled to the current video size, and screenshots are
+compared after scaling, as long as the aspect ratio is the same (within 2%).
+For example, a scenario recorded with `--max-size=1024` can be replayed
+without it. If the aspect ratio differs (another device model, or another
+orientation), the check fails.
+
+
+### Report
+
+To save a report, give a directory (created if needed):
+
+```bash
+scrcpy --automation-play=my_scenario/ --automation-report=my_report/
+```
+
+```
+my_report/
+├── report.json
+├── 002_swipe_actual.png  # the screen at the end of a failed check
+└── 002_swipe_diff.png    # mismatched blocks in red
+```
+
+`report.json` lists the checks that were run:
+
+```json
+{
+  "version": 1,
+  "result": "failed",
+  "match_threshold": 99.50,
+  "actions_total": 3,
+  "actions_played": 2,
+  "checks": [
+    {
+      "action": 1,
+      "type": "tap",
+      "kind": "precondition",
+      "status": "passed",
+      "screenshot": "001_before.png",
+      "similarity": 100.00,
+      "elapsed_ms": 11
+    },
+    {
+      "action": 1,
+      "type": "tap",
+      "kind": "expected",
+      "status": "passed",
+      "screenshot": "001_tap.png",
+      "similarity": 99.87,
+      "elapsed_ms": 1012
+    },
+    {
+      "action": 2,
+      "type": "swipe",
+      "kind": "expected",
+      "status": "failed",
+      "screenshot": "002_swipe.png",
+      "similarity": 81.63,
+      "elapsed_ms": 5000,
+      "actual_screenshot": "002_swipe_actual.png",
+      "diff_screenshot": "002_swipe_diff.png"
+    }
+  ]
+}
+```
+
+| Field | Meaning |
+|-------|---------|
+| `result` | `passed`, `failed` or `interrupted` |
+| `actions_played` | number of gestures injected |
+| `kind` | `precondition` (before the action) or `expected` (after the action) |
+| `status` | `passed`, `failed` (no frame matched before the timeout), `error` (the screenshot could not be read, or no frame was received) or `interrupted` |
+| `similarity` | percentage of matching blocks for the last frame compared (absent if none) |
+| `elapsed_ms` | time from the start of the check until a frame matched (or the timeout) |
+| `actual_screenshot`, `diff_screenshot` | _(failed checks only)_ files in the report directory |
+
+The diff image is the actual screen, grayed, with the mismatched blocks in
+red.
+
+
+### Editing a recording
+
+`script.json` can be edited by hand, for example to remove an action (and its
+screenshots), or to replace an `expected_screenshot` with `null` to skip a
+check whose screen is not deterministic. Screenshots can be replaced with
+other images as long as they have the same aspect ratio as the device screen
+(PNG in 8-bit RGB, RGBA or grayscale, or BMP). Screenshot names are file
+names (no `/`), relative to the recording directory.
+
+
 ## Requirements and limitations
+
+### Recording
 
  - Control and video playback must be enabled: `--automation-record` is
    incompatible with `--no-control`, `--no-video`, `--no-playback`,
@@ -140,3 +301,20 @@ references the `.bmp` files.
  - Hardware decoding is disabled while recording (screenshots are converted
    from software-decoded frames). `--hwdec=vaapi` (or another explicit hardware
    decoder) is rejected.
+
+### Replay
+
+ - Control and video must be enabled: `--automation-play` is incompatible with
+   `--no-control`, `--no-video`, `--video-source=camera` and OTG mode. Unlike
+   recording, it works with `--no-window` and `--no-playback`.
+ - `--automation-play` and `--automation-record` cannot be used together.
+ - Hardware decoding is disabled, as for recording.
+ - The gestures are replayed as recorded, so the device must start from the
+   same state. Record a precondition (the first action always has one) to
+   detect a wrong starting point early.
+ - Swipes are replayed in a straight line at constant speed (intermediate
+   positions are not recorded). Flings that depend on the release velocity may
+   scroll a different distance than during recording.
+ - The screenshots compare the whole screen. Dynamic content (clock,
+   animations, video, ads) may require a lower threshold or `null`
+   expectations.

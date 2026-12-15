@@ -376,6 +376,10 @@ struct scrcpy_options {
     bool update_terminal_title;
     const char *automation_record_dir;
     sc_tick automation_settle_delay;
+    const char *automation_play_dir;
+    const char *automation_report_dir;
+    float automation_match_threshold; // in [0, 1]
+    sc_tick automation_verify_timeout;
 };
 
 extern const struct scrcpy_options scrcpy_options_default;

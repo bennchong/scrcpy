@@ -12,7 +12,7 @@ work. The user-facing docs in [`doc/`](..) cover usage. The existing
 | [server.md](server.md) | The Java server (`server/`): startup, capture/encode, control injection, package index |
 | [protocol.md](protocol.md) | Sockets, stream framing, control and device messages |
 | [build-and-test.md](build-and-test.md) | Building, running and testing locally (including in a headless container) |
-| [automation.md](automation.md) | The automation feature (click recording with expected result screenshots) |
+| [automation.md](automation.md) | The automation feature (click recording with expected result screenshots, replay with screenshot verification) |
 
 Snapshot: scrcpy **v5.1** (`meson.build` / `server/build.gradle`), about 24k
 lines of C in `app/src` and about 100 Java source files in `server/src`.

@@ -61,4 +61,6 @@ FFmpeg and SDL. Note that the release FFmpeg is configured with
 recorder converts YUV→RGB with SDL (`SDL_ConvertPixelsAndColorspace`) rather
 than swscale. It encodes PNG with the FFmpeg PNG encoder when one is available
 (`--enable-encoder=png` was added to `app/deps/ffmpeg.sh`), and otherwise
-falls back to BMP (`SDL_SaveBMP`).
+falls back to BMP (`SDL_SaveBMP`). The automation player loads the
+screenshots with the FFmpeg PNG decoder (`--enable-decoder=png`, already
+enabled for the window icon), or with `SDL_LoadBMP` for `.bmp` files.

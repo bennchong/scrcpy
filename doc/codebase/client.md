@@ -28,7 +28,9 @@
    - `sc_video_regulator` (`--video-buffer`), `sc_audio_player`, and
      `sc_v4l2_sink`.
    - `sc_action_recorder` (`--automation-record`) is the automation frame sink
-     and gesture recorder.
+     and gesture recorder. `sc_action_player` (`--automation-play`) is the
+     replay frame sink and gesture injector. Its script is loaded before
+     `sc_server_start()`, and its thread starts once the controller exists.
    - The demuxers are started last. Optional extras follow: turn the screen off,
      `sc_timeout` (`--time-limit`), and `--start-app`.
 3. `event_loop()` runs `SDL_WaitEvent` on the main thread and dispatches to
@@ -54,7 +56,7 @@ Video path (default):
 ```
 socket ─► sc_demuxer ─► sc_decoder ─┬─► [sc_video_regulator] ─► sc_screen (frame_buffer ─► SC_EVENT_NEW_FRAME ─► texture)
             │                       ├─► [sc_v4l2_sink / regulator]
-            └─► [sc_recorder]       └─► [sc_action_recorder]  (automation screenshots)
+            └─► [sc_recorder]       └─► [sc_action_recorder | sc_action_player]  (automation)
 ```
 
 Frame sinks are called from the **decoder thread**. `sc_screen` stores the
@@ -107,6 +109,7 @@ SDL event (main thread)
 | `scrcpy-vruf` | `video_regulator.c` | video buffering |
 | `scrcpy-v4l2` | `v4l2_sink.c` | encode + write to v4l2 loopback |
 | `scrcpy-autorec` | `automation/action_recorder.c` | settle timer + screenshot encoding + script writing |
+| `scrcpy-autoplay` | `automation/action_player.c` | gesture injection (via the controller) + screenshot comparison + report |
 | `scrcpy-timeout`, `scrcpy-fps`, `scrcpy-dis`, `scrcpy-aoa` | misc | time limit, fps counter, disconnected icon, AOA HID |
 
 Synchronization uses the wrappers in `util/thread.h` (`sc_mutex`, `sc_cond`,
@@ -141,6 +144,8 @@ Synchronization uses the wrappers in `util/thread.h` (`sc_mutex`, `sc_cond`,
 | `file_pusher.c` | drag & drop APK install and file push |
 | `fps_counter.c`, `icon.c`, `disconnect.c`, `mouse_capture.c` | UI helpers |
 | `automation/action_recorder.c` | **automation: records click gestures and expected-result screenshots** |
+| `automation/action_player.c` | **automation: replays a recording and verifies the screenshots** |
+| `automation/action.c`, `script.c`, `compare.c`, `json.c` | automation pure logic (unit-tested): actions, script parsing, image comparison, JSON |
 | `util/` | strings, string buffer, vectors and deques (macros), threads, net, process, logs, timeouts, env, files |
 | `sys/unix`, `sys/win` | platform-specific process and file helpers |
 | `trait/` | the source/sink/processor interfaces |

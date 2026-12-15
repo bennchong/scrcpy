@@ -6,14 +6,13 @@
 #include <string.h>
 #include <SDL3/SDL.h>
 
+#include "automation/file.h"
 #include "util/file.h"
 #include "util/log.h"
 #include "util/strbuf.h"
 
 /** Downcast frame_sink to sc_action_recorder */
 #define DOWNCAST(SINK) container_of(SINK, struct sc_action_recorder, frame_sink)
-
-#define SC_AUTOMATION_SCRIPT_TMP_FILENAME SC_AUTOMATION_SCRIPT_FILENAME ".tmp"
 
 static bool
 sc_action_recorder_frame_sink_open(struct sc_frame_sink *sink,
@@ -118,43 +117,10 @@ sc_action_recorder_write_script(struct sc_action_recorder *ar) {
         return false;
     }
 
-    char *tmp_path =
-        sc_file_build_path(ar->dir, SC_AUTOMATION_SCRIPT_TMP_FILENAME);
-    char *path = sc_file_build_path(ar->dir, SC_AUTOMATION_SCRIPT_FILENAME);
-    if (!tmp_path || !path) {
-        LOG_OOM();
-        goto error;
-    }
-
-    SDL_IOStream *io = SDL_IOFromFile(tmp_path, "wb");
-    if (!io) {
-        LOGE("Automation: could not open %s: %s", tmp_path, SDL_GetError());
-        goto error;
-    }
-
-    size_t w = SDL_WriteIO(io, buf.s, buf.len);
-    ok = SDL_CloseIO(io) && w == buf.len;
-    if (!ok) {
-        LOGE("Automation: could not write %s: %s", tmp_path, SDL_GetError());
-        goto error;
-    }
-
-    // Replace the previous script (so that it is never partially written)
-    if (!SDL_RenamePath(tmp_path, path)) {
-        LOGE("Automation: could not rename %s: %s", tmp_path, SDL_GetError());
-        goto error;
-    }
-
-    free(tmp_path);
-    free(path);
+    ok = sc_automation_write_file(ar->dir, SC_AUTOMATION_SCRIPT_FILENAME,
+                                  buf.s, buf.len);
     free(buf.s);
-    return true;
-
-error:
-    free(tmp_path);
-    free(path);
-    free(buf.s);
-    return false;
+    return ok;
 }
 
 static bool
@@ -270,21 +236,13 @@ sc_action_recorder_prepare_dir(const char *dir) {
         return false;
     }
 
-    char *script = sc_file_build_path(dir, SC_AUTOMATION_SCRIPT_FILENAME);
-    if (!script) {
-        LOG_OOM();
+    if (sc_automation_file_exists(dir, SC_AUTOMATION_SCRIPT_FILENAME)) {
+        LOGE("Automation: %s already contains a recording (%s), refusing to "
+             "overwrite it", dir, SC_AUTOMATION_SCRIPT_FILENAME);
         return false;
     }
 
-    SDL_PathInfo info;
-    bool exists = SDL_GetPathInfo(script, &info);
-    if (exists) {
-        LOGE("Automation: %s already exists, refusing to overwrite an "
-             "existing recording", script);
-    }
-    free(script);
-
-    return !exists;
+    return true;
 }
 
 bool

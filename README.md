@@ -45,8 +45,8 @@ Its features include:
  - physical [keyboard][hid-keyboard] and [mouse][hid-mouse] simulation (HID)
  - [gamepad](doc/gamepad.md) support
  - [OTG mode](doc/otg.md)
- - [automation: click recording](doc/automation.md) with expected result
-   screenshots
+ - [automation](doc/automation.md): record clicks with expected result
+   screenshots, replay them and verify the screens
  - and more…
 
 [hid-keyboard]: doc/keyboard.md#physical-keyboard-simulation

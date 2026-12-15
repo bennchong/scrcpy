@@ -5,6 +5,7 @@
 
 #include <stdbool.h>
 #include <libavutil/frame.h>
+#include <SDL3/SDL_surface.h>
 
 enum sc_screenshot_format {
     SC_SCREENSHOT_FORMAT_PNG,
@@ -34,5 +35,29 @@ sc_screenshot_format_extension(enum sc_screenshot_format format);
 bool
 sc_screenshot_save(const AVFrame *frame, enum sc_screenshot_format format,
                    const char *path);
+
+/**
+ * Convert a decoded video frame to an RGB24 surface
+ *
+ * Same supported formats as sc_screenshot_save(). The result must be
+ * destroyed by SDL_DestroySurface(). Return NULL on error.
+ */
+SDL_Surface *
+sc_screenshot_frame_to_rgb(const AVFrame *frame);
+
+/**
+ * Save an RGB24 surface to an image file
+ */
+bool
+sc_screenshot_save_surface(SDL_Surface *surface,
+                           enum sc_screenshot_format format, const char *path);
+
+/**
+ * Load an image file (PNG or BMP) as an RGB24 surface
+ *
+ * The result must be destroyed by SDL_DestroySurface(). Return NULL on error.
+ */
+SDL_Surface *
+sc_screenshot_load(const char *path);
 
 #endif

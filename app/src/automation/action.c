@@ -5,6 +5,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#include "automation/json.h"
+
 const char *
 sc_automation_action_type_name(enum sc_automation_action_type type) {
     switch (type) {
@@ -54,34 +56,6 @@ sc_automation_screenshot_name(char *dst, size_t len, unsigned index,
 }
 
 static bool
-append_json_string(struct sc_strbuf *buf, const char *s) {
-    if (!sc_strbuf_append_char(buf, '"')) {
-        return false;
-    }
-
-    for (const char *c = s; *c; ++c) {
-        bool ok;
-        unsigned char uc = (unsigned char) *c;
-        if (uc == '"' || uc == '\\') {
-            ok = sc_strbuf_append_char(buf, '\\')
-              && sc_strbuf_append_char(buf, *c);
-        } else if (uc < 0x20) {
-            char tmp[7];
-            snprintf(tmp, sizeof(tmp), "\\u%04x", uc);
-            ok = sc_strbuf_append_str(buf, tmp);
-        } else {
-            ok = sc_strbuf_append_char(buf, *c);
-        }
-
-        if (!ok) {
-            return false;
-        }
-    }
-
-    return sc_strbuf_append_char(buf, '"');
-}
-
-static bool
 append_json_point(struct sc_strbuf *buf, struct sc_point point) {
     char tmp[64];
     int r = snprintf(tmp, sizeof(tmp), "{\"x\": %" PRIi32 ", \"y\": %" PRIi32
@@ -124,7 +98,7 @@ sc_automation_action_to_json(const struct sc_automation_action *action,
     if (action->precondition_screenshot[0]) {
         ok = sc_strbuf_append_staticstr(buf,
                                         ",\n      \"precondition_screenshot\": ")
-          && append_json_string(buf, action->precondition_screenshot);
+          && sc_json_append_string(buf, action->precondition_screenshot);
         if (!ok) {
             return false;
         }
@@ -136,7 +110,7 @@ sc_automation_action_to_json(const struct sc_automation_action *action,
     }
 
     if (action->expected_screenshot[0]) {
-        ok = append_json_string(buf, action->expected_screenshot);
+        ok = sc_json_append_string(buf, action->expected_screenshot);
     } else {
         ok = sc_strbuf_append_staticstr(buf, "null");
     }

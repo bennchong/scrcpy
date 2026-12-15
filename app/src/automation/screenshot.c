@@ -1,6 +1,7 @@
 #include "screenshot.h"
 
 #include <assert.h>
+#include <limits.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -95,7 +96,7 @@ pack_yuv(const AVFrame *frame, SDL_PixelFormat *out_format) {
 }
 
 static SDL_Surface *
-frame_to_rgb_surface(const AVFrame *frame) {
+sw_frame_to_rgb(const AVFrame *frame) {
     SDL_PixelFormat src_format;
     uint8_t *yuv = pack_yuv(frame, &src_format);
     if (!yuv) {
@@ -219,50 +220,216 @@ save_bmp(SDL_Surface *surface, const char *path) {
     return ok;
 }
 
+SDL_Surface *
+sc_screenshot_frame_to_rgb(const AVFrame *frame) {
+    if (!frame->hw_frames_ctx) {
+        return sw_frame_to_rgb(frame);
+    }
+
+    // Download the hardware frame to system memory
+    AVFrame *sw_frame = av_frame_alloc();
+    if (!sw_frame) {
+        LOG_OOM();
+        return NULL;
+    }
+
+    int r = av_hwframe_transfer_data(sw_frame, frame, 0);
+    if (r < 0) {
+        LOGE("Could not download hardware frame: %s", av_err2str(r));
+        av_frame_free(&sw_frame);
+        return NULL;
+    }
+
+    sw_frame->colorspace = frame->colorspace;
+    sw_frame->color_range = frame->color_range;
+
+    SDL_Surface *surface = sw_frame_to_rgb(sw_frame);
+    av_frame_free(&sw_frame);
+    return surface;
+}
+
+bool
+sc_screenshot_save_surface(SDL_Surface *surface,
+                           enum sc_screenshot_format format, const char *path) {
+    assert(surface->format == SDL_PIXELFORMAT_RGB24);
+
+    switch (format) {
+        case SC_SCREENSHOT_FORMAT_PNG:
+            return save_png(surface, path);
+        case SC_SCREENSHOT_FORMAT_BMP:
+            return save_bmp(surface, path);
+    }
+
+    assert(!"unexpected screenshot format");
+    return false;
+}
+
 bool
 sc_screenshot_save(const AVFrame *frame, enum sc_screenshot_format format,
                    const char *path) {
-    AVFrame *sw_frame = NULL;
-
-    if (frame->hw_frames_ctx) {
-        // Download the hardware frame to system memory
-        sw_frame = av_frame_alloc();
-        if (!sw_frame) {
-            LOG_OOM();
-            return false;
-        }
-
-        int r = av_hwframe_transfer_data(sw_frame, frame, 0);
-        if (r < 0) {
-            LOGE("Could not download hardware frame: %s", av_err2str(r));
-            av_frame_free(&sw_frame);
-            return false;
-        }
-
-        sw_frame->colorspace = frame->colorspace;
-        sw_frame->color_range = frame->color_range;
-        frame = sw_frame;
-    }
-
-    SDL_Surface *surface = frame_to_rgb_surface(frame);
-    av_frame_free(&sw_frame);
+    SDL_Surface *surface = sc_screenshot_frame_to_rgb(frame);
     if (!surface) {
         return false;
     }
 
-    bool ok;
-    switch (format) {
-        case SC_SCREENSHOT_FORMAT_PNG:
-            ok = save_png(surface, path);
-            break;
-        case SC_SCREENSHOT_FORMAT_BMP:
-            ok = save_bmp(surface, path);
-            break;
-        default:
-            assert(!"unexpected screenshot format");
-            ok = false;
-    }
-
+    bool ok = sc_screenshot_save_surface(surface, format, path);
     SDL_DestroySurface(surface);
     return ok;
+}
+
+static SDL_Surface *
+convert_to_rgb24(SDL_Surface *surface) {
+    SDL_Surface *rgb = SDL_ConvertSurface(surface, SDL_PIXELFORMAT_RGB24);
+    if (!rgb) {
+        LOGE("Could not convert image: %s", SDL_GetError());
+    }
+    return rgb;
+}
+
+static SDL_Surface *
+gray8_to_rgb24(const AVFrame *frame) {
+    SDL_Surface *surface =
+        SDL_CreateSurface(frame->width, frame->height, SDL_PIXELFORMAT_RGB24);
+    if (!surface) {
+        LOGE("Could not create surface: %s", SDL_GetError());
+        return NULL;
+    }
+
+    for (int y = 0; y < frame->height; ++y) {
+        const uint8_t *src = frame->data[0] + (size_t) y * frame->linesize[0];
+        uint8_t *dst = (uint8_t *) surface->pixels + (size_t) y * surface->pitch;
+        for (int x = 0; x < frame->width; ++x) {
+            dst[3 * x] = dst[3 * x + 1] = dst[3 * x + 2] = src[x];
+        }
+    }
+
+    return surface;
+}
+
+static SDL_Surface *
+decoded_png_to_rgb24(const AVFrame *frame) {
+    SDL_PixelFormat format;
+    switch (frame->format) {
+        case AV_PIX_FMT_RGB24:
+            format = SDL_PIXELFORMAT_RGB24;
+            break;
+        case AV_PIX_FMT_RGBA:
+            format = SDL_PIXELFORMAT_RGBA32;
+            break;
+        case AV_PIX_FMT_GRAY8:
+            return gray8_to_rgb24(frame);
+        default: {
+            const char *name = av_get_pix_fmt_name(frame->format);
+            LOGE("Unsupported PNG pixel format: %s",
+                 name ? name : "(unknown)");
+            return NULL;
+        }
+    }
+
+    SDL_Surface *wrapper =
+        SDL_CreateSurfaceFrom(frame->width, frame->height, format,
+                              frame->data[0], frame->linesize[0]);
+    if (!wrapper) {
+        LOGE("Could not create surface: %s", SDL_GetError());
+        return NULL;
+    }
+
+    // Copy (and convert if necessary), so that the result does not depend on
+    // the frame
+    SDL_Surface *rgb = convert_to_rgb24(wrapper);
+    SDL_DestroySurface(wrapper);
+    return rgb;
+}
+
+static SDL_Surface *
+load_png(const char *path) {
+    size_t size;
+    void *data = SDL_LoadFile(path, &size);
+    if (!data) {
+        LOGE("Could not read %s: %s", path, SDL_GetError());
+        return NULL;
+    }
+
+    SDL_Surface *result = NULL;
+    AVCodecContext *ctx = NULL;
+    AVPacket *packet = NULL;
+    AVFrame *frame = NULL;
+
+    const AVCodec *codec = avcodec_find_decoder(AV_CODEC_ID_PNG);
+    if (!codec) {
+        LOGE("PNG decoder not available");
+        goto end;
+    }
+
+    if (size > INT_MAX) {
+        LOGE("Image too large: %s", path);
+        goto end;
+    }
+
+    ctx = avcodec_alloc_context3(codec);
+    packet = av_packet_alloc();
+    frame = av_frame_alloc();
+    if (!ctx || !packet || !frame) {
+        LOG_OOM();
+        goto end;
+    }
+
+    int r = avcodec_open2(ctx, codec, NULL);
+    if (r < 0) {
+        LOGE("Could not open PNG decoder: %s", av_err2str(r));
+        goto end;
+    }
+
+    r = av_new_packet(packet, size);
+    if (r < 0) {
+        LOG_OOM();
+        goto end;
+    }
+    memcpy(packet->data, data, size);
+
+    r = avcodec_send_packet(ctx, packet);
+    if (r < 0) {
+        LOGE("Could not decode %s: %s", path, av_err2str(r));
+        goto end;
+    }
+
+    r = avcodec_receive_frame(ctx, frame);
+    if (r < 0) {
+        LOGE("Could not decode %s: %s", path, av_err2str(r));
+        goto end;
+    }
+
+    result = decoded_png_to_rgb24(frame);
+
+end:
+    av_frame_free(&frame);
+    av_packet_free(&packet);
+    avcodec_free_context(&ctx);
+    SDL_free(data);
+    return result;
+}
+
+static bool
+has_extension(const char *path, const char *ext) {
+    size_t len = strlen(path);
+    size_t ext_len = strlen(ext);
+    return len > ext_len && path[len - ext_len - 1] == '.'
+        && !SDL_strcasecmp(&path[len - ext_len], ext);
+}
+
+SDL_Surface *
+sc_screenshot_load(const char *path) {
+    if (has_extension(path, "bmp")) {
+        SDL_Surface *bmp = SDL_LoadBMP(path);
+        if (!bmp) {
+            LOGE("Could not load %s: %s", path, SDL_GetError());
+            return NULL;
+        }
+
+        SDL_Surface *rgb = convert_to_rgb24(bmp);
+        SDL_DestroySurface(bmp);
+        return rgb;
+    }
+
+    return load_png(path);
 }

@@ -11,8 +11,12 @@ _scrcpy() {
         --audio-encoder=
         --audio-source=
         --audio-output-buffer=
+        --automation-match-threshold=
+        --automation-play=
         --automation-record=
+        --automation-report=
         --automation-settle-delay=
+        --automation-verify-timeout=
         -b --video-bit-rate=
         --background-color=
         --camera-ar=
@@ -219,7 +223,9 @@ _scrcpy() {
         |--audio-codec-options \
         |--audio-encoder \
         |--audio-output-buffer \
+        |--automation-match-threshold \
         |--automation-settle-delay \
+        |--automation-verify-timeout \
         |--background-color \
         |--camera-ar \
         |--camera-id \
