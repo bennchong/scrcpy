@@ -27,10 +27,12 @@
    - `sc_hwdec` and `sc_decoder` (video, audio) handle decoding.
    - `sc_video_regulator` (`--video-buffer`), `sc_audio_player`, and
      `sc_v4l2_sink`.
-   - `sc_action_recorder` (`--automation-record`) is the automation frame sink
-     and gesture recorder. `sc_action_player` (`--automation-play`) is the
-     replay frame sink and gesture injector. Its script is loaded before
-     `sc_server_start()`, and its thread starts once the controller exists.
+   - `sc_automation` (`--automation`, `--automation-record`,
+     `--automation-play`) is the automation frame sink. It owns the
+     `sc_action_recorder` and `sc_action_player` sessions, and the panel drawn
+     by `sc_screen` on the right of the device screen. It is initialized before
+     `sc_server_start()` (to validate the command line directories), and
+     started once the controller exists.
    - The demuxers are started last. Optional extras follow: turn the screen off,
      `sc_timeout` (`--time-limit`), and `--start-app`.
 3. `event_loop()` runs `SDL_WaitEvent` on the main thread and dispatches to
@@ -56,7 +58,7 @@ Video path (default):
 ```
 socket ─► sc_demuxer ─► sc_decoder ─┬─► [sc_video_regulator] ─► sc_screen (frame_buffer ─► SC_EVENT_NEW_FRAME ─► texture)
             │                       ├─► [sc_v4l2_sink / regulator]
-            └─► [sc_recorder]       └─► [sc_action_recorder | sc_action_player]  (automation)
+            └─► [sc_recorder]       └─► [sc_automation ─► recorder | player]
 ```
 
 Frame sinks are called from the **decoder thread**. `sc_screen` stores the
@@ -72,11 +74,12 @@ Audio path: `demuxer ─► decoder ─► sc_audio_player` (SDL audio stream), 
 
 ```
 SDL event (main thread)
-  └─► sc_screen_handle_event ─► sc_input_manager_handle_event (input_manager.c)
+  └─► sc_screen_handle_event ─┬─► automation panel (mouse over the panel; device mouse ignored while replaying)
+                              └─► sc_input_manager_handle_event (input_manager.c)
         ├─ shortcuts (MOD = --shortcut-mod, default lalt/lsuper) handled locally
         ├─ keys      ─► sc_key_processor   (keyboard_sdk | keyboard_uhid | keyboard_aoa)
         ├─ mouse     ─► sc_mouse_processor (mouse_sdk | mouse_uhid | mouse_aoa)
-        │               + sc_action_recorder hooks (automation, left-click gestures)
+        │               + sc_automation hooks (recording of left-click gestures)
         └─ gamepad   ─► sc_gamepad_processor (gamepad_uhid | gamepad_aoa)
 ```
 
@@ -145,7 +148,8 @@ Synchronization uses the wrappers in `util/thread.h` (`sc_mutex`, `sc_cond`,
 | `fps_counter.c`, `icon.c`, `disconnect.c`, `mouse_capture.c` | UI helpers |
 | `automation/action_recorder.c` | **automation: records click gestures and expected-result screenshots** |
 | `automation/action_player.c` | **automation: replays a recording and verifies the screenshots** |
-| `automation/action.c`, `script.c`, `compare.c`, `json.c` | automation pure logic (unit-tested): actions, script parsing, image comparison, JSON |
+| `automation/automation.c`, `panel.c` | **automation: controller (sessions, recordings list) and the GUI panel next to the device screen** |
+| `automation/action.c`, `script.c`, `compare.c`, `json.c`, `panel_layout.c` | automation pure logic (unit-tested): actions, script parsing, image comparison, JSON, panel geometry |
 | `util/` | strings, string buffer, vectors and deques (macros), threads, net, process, logs, timeouts, env, files |
 | `sys/unix`, `sys/win` | platform-specific process and file helpers |
 | `trait/` | the source/sink/processor interfaces |

@@ -66,7 +66,7 @@ bump_version         updates version numbers across files
 | Clipboard sync | `input_manager.c`, `receiver.c` | `control/Controller`, `wrappers/ClipboardManager` |
 | File drop (APK install, push) | `file_pusher.c` | `TYPE_SCAN_FILE` handling |
 | Hardware decoding (VA-API, D3D11VA, VideoToolbox) | `hwdec.c`, `interop/*` | – |
-| **Automation: click recording** | `automation/action_recorder.c` | – (see [automation.md](automation.md)) |
+| **Automation: record, replay, panel** | `automation/*` | – (see [automation.md](automation.md)) |
 
 ## Code conventions (client)
 

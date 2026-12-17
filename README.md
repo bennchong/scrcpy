@@ -46,7 +46,8 @@ Its features include:
  - [gamepad](doc/gamepad.md) support
  - [OTG mode](doc/otg.md)
  - [automation](doc/automation.md): record clicks with expected result
-   screenshots, replay them and verify the screens
+   screenshots, replay them and verify the screens, from a panel next to the
+   device screen
  - and more…
 
 [hid-keyboard]: doc/keyboard.md#physical-keyboard-simulation

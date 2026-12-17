@@ -10,6 +10,7 @@
 #include <libavutil/frame.h>
 #include <libavutil/pixfmt.h>
 
+#include "automation/automation.h"
 #include "controller.h"
 #include "coords.h"
 #include "disconnect.h"
@@ -106,6 +107,13 @@ struct sc_screen {
     // render icon rather than frame?
     bool is_icon_active;
 
+    // Automation controller and panel (may be NULL)
+    struct sc_automation *automation;
+    bool automation_panel;
+    // Number of mouse buttons pressed on the device screen (the following
+    // events go to the device even if the pointer moves over the panel)
+    unsigned device_buttons;
+
     // Track resize requests caused by frame-size changes
     struct sc_resize_tracker {
         sc_tick time; // 0 means none
@@ -123,7 +131,10 @@ struct sc_screen_params {
     struct sc_key_processor *kp;
     struct sc_mouse_processor *mp;
     struct sc_gamepad_processor *gp;
-    struct sc_action_recorder *ar; // may be NULL
+    // Automation controller (may be NULL)
+    struct sc_automation *automation;
+    // Show the automation panel on the right of the device screen
+    bool automation_panel;
 
     struct sc_mouse_bindings mouse_bindings;
     bool text_input;
@@ -206,6 +217,12 @@ sc_screen_handle_event(struct sc_screen *screen, const SDL_Event *event);
 // run the event loop once the device is disconnected
 void
 sc_screen_handle_disconnection(struct sc_screen *screen);
+
+/**
+ * Redraw the window (for example when the automation panel changed)
+ */
+void
+sc_screen_redraw(struct sc_screen *screen);
 
 // convert point from window coordinates to frame coordinates
 // x and y are expressed in SDL window coordinates

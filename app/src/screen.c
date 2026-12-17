@@ -4,6 +4,7 @@
 #include <string.h>
 #include <SDL3/SDL.h>
 
+#include "automation/panel.h"
 #include "events.h"
 #include "icon.h"
 #include "options.h"
@@ -14,11 +15,23 @@
 
 #define DOWNCAST(SINK) container_of(SINK, struct sc_screen, frame_sink)
 
+// Width of the automation panel, in physical pixels (0 if none)
+static uint32_t
+sc_screen_get_panel_width(struct sc_screen *screen) {
+    if (!screen->automation_panel) {
+        return 0;
+    }
+    float density = sc_sdl_get_window_pixel_density(screen->window);
+    return sc_automation_panel_get_width(density);
+}
+
 static void
 set_aspect_ratio(struct sc_screen *screen, struct sc_size content_size) {
     assert(content_size.width && content_size.height);
 
-    if (screen->window_aspect_ratio_lock) {
+    // With the automation panel, the window aspect ratio is not the content
+    // aspect ratio
+    if (screen->window_aspect_ratio_lock && !screen->automation_panel) {
         float ar = (float) content_size.width / content_size.height;
         bool ok = SDL_SetWindowAspectRatio(screen->window, ar, ar);
         if (!ok) {
@@ -48,13 +61,35 @@ is_windowed(struct sc_screen *screen) {
 }
 
 static struct sc_size
-sc_screen_get_window_size(struct sc_screen *screen) {
+sc_screen_get_full_window_size(struct sc_screen *screen) {
     return sc_sdl_get_window_size_in_pixels(screen->window);
 }
 
 static void
+sc_screen_get_panel_rect(struct sc_screen *screen, SDL_FRect *rect) {
+    float density = sc_sdl_get_window_pixel_density(screen->window);
+    struct sc_size size = sc_screen_get_full_window_size(screen);
+    float width = sc_automation_panel_get_width(density);
+    *rect = (SDL_FRect) {size.width - width, 0, width, size.height};
+}
+
+// Return the size of the area where the device screen is drawn (the window
+// without the automation panel)
+static struct sc_size
+sc_screen_get_window_size(struct sc_screen *screen) {
+    struct sc_size size = sc_screen_get_full_window_size(screen);
+    uint32_t panel_width = sc_screen_get_panel_width(screen);
+    size.width = size.width > panel_width + 1 ? size.width - panel_width : 1;
+    return size;
+}
+
+// Set the size of the area where the device screen is drawn (the automation
+// panel is added)
+static void
 sc_screen_set_window_size(struct sc_screen *screen, struct sc_size size) {
     float density = sc_sdl_get_window_pixel_density(screen->window);
+    uint32_t width = size.width + sc_screen_get_panel_width(screen);
+    size.width = MIN(width, 0xFFFF);
     // Round to the nearest integer
     size.width = MAX(1, size.width / density + 0.5f);
     size.height = MAX(1, size.height / density + 0.5f);
@@ -80,7 +115,9 @@ sc_screen_get_preferred_display_bounds(struct sc_screen *screen,
     }
 
     float scale = sc_sdl_get_window_pixel_density(screen->window);
-    bounds->width = MAX(0, (rect.w - DISPLAY_MARGINS) * scale);
+    int32_t width = (rect.w - DISPLAY_MARGINS) * scale;
+    width -= sc_screen_get_panel_width(screen);
+    bounds->width = MAX(1, width);
     bounds->height = MAX(0, (rect.h - DISPLAY_MARGINS) * scale);
 
     return true;
@@ -351,6 +388,14 @@ sc_screen_render(struct sc_screen *screen, bool update_content_rect) {
     }
 
 end:
+    if (screen->automation_panel) {
+        float density = sc_sdl_get_window_pixel_density(screen->window);
+        SDL_FRect rect;
+        sc_screen_get_panel_rect(screen, &rect);
+        sc_automation_panel_render(screen->automation, renderer, &rect,
+                                   density);
+    }
+
     sc_sdl_render_present(renderer);
 }
 
@@ -385,7 +430,9 @@ sc_screen_on_resize(struct sc_screen *screen, const SDL_WindowEvent *event) {
         if (screen->flex_display) {
             assert(!(event->data1 & ~0xFFFF));
             assert(!(event->data2 & ~0xFFFF));
-            uint16_t width = event->data1;
+            // The device display matches the area without the panel
+            int32_t panel_width = sc_screen_get_panel_width(screen);
+            uint16_t width = MAX(1, event->data1 - panel_width);
             uint16_t height = event->data2;
 
             struct sc_resize_tracker *tracker = &screen->resize_tracker;
@@ -545,6 +592,10 @@ sc_screen_init(struct sc_screen *screen,
     screen->window_aspect_ratio_lock = params->window_aspect_ratio_lock;
     screen->render_fit = params->render_fit;
     screen->flex_display = params->flex_display;
+    screen->automation = params->automation;
+    screen->automation_panel =
+        params->automation_panel && params->automation && params->video;
+    screen->device_buttons = 0;
 
     screen->bg.r = (params->background_color >> 16) & 0xFF;
     screen->bg.g = (params->background_color >> 8) & 0xFF;
@@ -721,7 +772,7 @@ sc_screen_init(struct sc_screen *screen,
         .kp = params->kp,
         .mp = params->mp,
         .gp = params->gp,
-        .ar = params->ar,
+        .automation = params->automation,
         .camera = params->camera,
         .mouse_bindings = params->mouse_bindings,
         .legacy_paste = params->legacy_paste,
@@ -816,6 +867,19 @@ sc_screen_show_initial_window(struct sc_screen *screen) {
 
     assert(is_windowed(screen));
     set_aspect_ratio(screen, screen->content_size);
+
+    if (screen->automation_panel) {
+        // Keep the panel buttons and status visible
+        float density = sc_sdl_get_window_pixel_density(screen->window);
+        uint32_t panel_width = sc_automation_panel_get_width(density);
+        int min_width = panel_width / density + 64;
+        int min_height = 16 * sc_automation_panel_get_scale(density)
+                       * SDL_DEBUG_TEXT_FONT_CHARACTER_SIZE / density;
+        if (!SDL_SetWindowMinimumSize(screen->window, min_width, min_height)) {
+            LOGW("Could not set the window minimum size: %s", SDL_GetError());
+        }
+    }
+
     sc_screen_set_window_size(screen, window_size);
     sc_sdl_set_window_position(screen->window, position);
 
@@ -1199,6 +1263,111 @@ sc_screen_resize_to_pixel_perfect(struct sc_screen *screen) {
                                             content_size.height);
 }
 
+// Dispatch the mouse events to the automation panel
+//
+// Return true if the event must not be forwarded to the input manager.
+static bool
+sc_screen_handle_panel_event(struct sc_screen *screen,
+                             const SDL_Event *event) {
+    assert(screen->automation_panel);
+
+    if (!screen->window_shown) {
+        return false;
+    }
+
+    struct sc_automation *a = screen->automation;
+    float density = sc_sdl_get_window_pixel_density(screen->window);
+    SDL_FRect panel;
+    sc_screen_get_panel_rect(screen, &panel);
+
+    // While replaying, the user must not interfere with the device screen
+    bool block_device = sc_automation_is_replaying(a);
+
+    switch (event->type) {
+        case SDL_EVENT_MOUSE_BUTTON_DOWN: {
+            float x = event->button.x * density;
+            float y = event->button.y * density;
+            if (x >= panel.x && !screen->device_buttons) {
+                if (event->button.button == SDL_BUTTON_LEFT
+                        && sc_automation_panel_on_click(a, &panel, density, x,
+                                                        y,
+                                                        event->button.clicks)) {
+                    sc_screen_render(screen, false);
+                }
+                return true;
+            }
+            if (block_device) {
+                return true;
+            }
+            ++screen->device_buttons;
+            return false;
+        }
+        case SDL_EVENT_MOUSE_BUTTON_UP:
+            if (screen->device_buttons) {
+                --screen->device_buttons;
+                return false;
+            }
+            // Release of a button pressed on the panel (or blocked)
+            return true;
+        case SDL_EVENT_MOUSE_MOTION: {
+            float x = event->motion.x * density;
+            float y = event->motion.y * density;
+            if (x >= panel.x && !screen->device_buttons) {
+                if (sc_automation_panel_on_motion(a, &panel, density, x, y)) {
+                    sc_screen_render(screen, false);
+                }
+                return true;
+            }
+            // The pointer is not over the panel anymore
+            if (sc_automation_panel_on_motion(a, &panel, density, -1, -1)) {
+                sc_screen_render(screen, false);
+            }
+            return block_device;
+        }
+        case SDL_EVENT_MOUSE_WHEEL: {
+            float x = event->wheel.mouse_x * density;
+            float y = event->wheel.mouse_y * density;
+            if (x >= panel.x) {
+                float dy = event->wheel.y;
+                if (event->wheel.direction == SDL_MOUSEWHEEL_FLIPPED) {
+                    dy = -dy;
+                }
+                if (sc_automation_panel_on_wheel(a, &panel, density, x, y,
+                                                 dy)) {
+                    sc_screen_render(screen, false);
+                }
+                return true;
+            }
+            return block_device;
+        }
+        case SDL_EVENT_WINDOW_MOUSE_LEAVE:
+            if (sc_automation_panel_on_motion(a, &panel, density, -1, -1)) {
+                sc_screen_render(screen, false);
+            }
+            return false;
+        case SDL_EVENT_WINDOW_FOCUS_GAINED:
+            // Recordings may have been added or removed meanwhile
+            if (a->state == SC_AUTOMATION_STATE_IDLE) {
+                sc_automation_refresh_entries(a);
+                sc_screen_render(screen, false);
+            }
+            return false;
+        case SDL_EVENT_FINGER_DOWN:
+        case SDL_EVENT_FINGER_UP:
+        case SDL_EVENT_FINGER_MOTION:
+            return block_device;
+        default:
+            return false;
+    }
+}
+
+void
+sc_screen_redraw(struct sc_screen *screen) {
+    if (screen->window_shown) {
+        sc_screen_render(screen, false);
+    }
+}
+
 static void
 sc_disconnect_on_icon_loaded(struct sc_disconnect *d, SDL_Surface *icon,
                              void *userdata) {
@@ -1302,6 +1471,12 @@ sc_screen_handle_event(struct sc_screen *screen, const SDL_Event *event) {
             }
 
             return true;
+    }
+
+    if (screen->automation_panel
+            && sc_screen_handle_panel_event(screen, event)) {
+        // The automation panel consumed the event
+        return true;
     }
 
     if (sc_screen_is_relative_mode(screen)

@@ -113,6 +113,7 @@ enum {
     OPT_NO_TERMINAL_TITLE,
     OPT_HWDEC,
     OPT_VD_NAME,
+    OPT_AUTOMATION,
     OPT_AUTOMATION_RECORD,
     OPT_AUTOMATION_SETTLE_DELAY,
     OPT_AUTOMATION_PLAY,
@@ -259,6 +260,19 @@ static const struct sc_option options[] = {
                 "Default is 10.",
     },
     {
+        .longopt_id = OPT_AUTOMATION,
+        .longopt = "automation",
+        .argdesc = "dir",
+        .optional_arg = true,
+        .text = "Show the automation panel on the right of the device screen, "
+                "to record clicks (each with a screenshot of its expected "
+                "result page) and replay them with screenshot verification.\n"
+                "New recordings are created in the given directory (default "
+                "is the current directory), and the recordings it contains "
+                "are listed in the panel.\n"
+                "Hardware decoding is disabled.",
+    },
+    {
         .longopt_id = OPT_AUTOMATION_MATCH_THRESHOLD,
         .longopt = "automation-match-threshold",
         .argdesc = "percent",
@@ -276,8 +290,10 @@ static const struct sc_option options[] = {
         .text = "Replay the actions recorded by --automation-record in the "
                 "given directory, and verify that the device screen matches "
                 "the recorded screenshots after each action.\n"
-                "The replay stops at the first mismatch. Then scrcpy exits, "
-                "with exit code 0 if all checks passed, 1 otherwise.\n"
+                "The replay stops at the first mismatch. With a window, the "
+                "result is shown in the automation panel; with --no-window, "
+                "scrcpy exits at the end of the replay. The exit code is 0 if "
+                "all checks of the last replay passed, 1 otherwise.\n"
                 "Hardware decoding is disabled while replaying.",
     },
     {
@@ -289,17 +305,20 @@ static const struct sc_option options[] = {
                 "with a screenshot of its expected result page.\n"
                 "The directory contains a script.json file describing the "
                 "actions, and one image per action.\n"
-                "Recording can be paused and resumed with MOD+a.\n"
+                "The recording is started immediately; it can be paused and "
+                "resumed with MOD+a, and stopped from the automation panel "
+                "(or by closing scrcpy).\n"
                 "Hardware decoding is disabled while recording.",
     },
     {
         .longopt_id = OPT_AUTOMATION_REPORT,
         .longopt = "automation-report",
         .argdesc = "dir",
-        .text = "Write the result of --automation-play to the given "
-                "directory: a report.json file and, for a failed check, the "
-                "actual screen and a diff image (mismatching blocks in "
-                "red).",
+        .text = "Write the result of the replays to the given directory: a "
+                "report.json file and, for a failed check, the actual screen "
+                "and a diff image (mismatching blocks in red).\n"
+                "By default, the replays started from the automation panel "
+                "write it to the \"report\" subdirectory of the recording.",
     },
     {
         .longopt_id = OPT_AUTOMATION_SETTLE_DELAY,
@@ -314,8 +333,8 @@ static const struct sc_option options[] = {
         .longopt_id = OPT_AUTOMATION_VERIFY_TIMEOUT,
         .longopt = "automation-verify-timeout",
         .argdesc = "ms",
-        .text = "Set the maximum delay to wait, during --automation-play, for "
-                "the device screen to match a recorded screenshot.\n"
+        .text = "Set the maximum delay to wait, during a replay, for the "
+                "device screen to match a recorded screenshot.\n"
                 "Default is 5000.",
     },
     {
@@ -1280,7 +1299,7 @@ static const struct sc_shortcut shortcuts[] = {
     },
     {
         .shortcuts = { "MOD+a" },
-        .text = "Pause/resume automation recording (with --automation-record)",
+        .text = "Pause/resume automation recording",
     },
     {
         .shortcuts = { "Ctrl+click-and-move" },
@@ -3100,6 +3119,10 @@ parse_args_with_getopt(struct scrcpy_cli_args *args, int argc, char *argv[],
             case OPT_START_APP:
                 opts->start_app = optarg;
                 break;
+            case OPT_AUTOMATION:
+                opts->automation_gui = true;
+                opts->automation_dir = optarg; // may be NULL
+                break;
             case OPT_AUTOMATION_RECORD:
                 opts->automation_record_dir = optarg;
                 break;
@@ -3253,7 +3276,8 @@ validate_args(struct scrcpy_cli_args *args) {
     }
 
     if (opts->video && !opts->video_playback && !opts->record_filename
-            && !v4l2 && !opts->automation_play_dir) {
+            && !v4l2 && !opts->automation_play_dir && !opts->automation_gui
+            && !opts->automation_record_dir) {
         LOGI("No video playback, no recording, no V4L2 sink: video disabled");
         opts->video = false;
     }
@@ -3286,87 +3310,87 @@ validate_args(struct scrcpy_cli_args *args) {
         }
     }
 
-    if (opts->automation_record_dir) {
+    if (opts->automation_record_dir && opts->automation_play_dir) {
+        LOGE("--automation-play and --automation-record are mutually "
+             "exclusive");
+        return false;
+    }
+
+    // With a window, all the automation options show the automation panel;
+    // without window, only a replay is possible
+    bool automation_panel = opts->automation_gui
+                         || opts->automation_record_dir
+                         || (opts->automation_play_dir && opts->window);
+    bool automation_headless = opts->automation_play_dir && !opts->window;
+    if (automation_panel || automation_headless) {
+        const char *name = opts->automation_gui ? "--automation"
+                         : opts->automation_record_dir ? "--automation-record"
+                         : "--automation-play";
         if (otg) {
-            LOGE("--automation-record is not available in OTG mode");
+            LOGE("%s is not available in OTG mode", name);
             return false;
         }
         if (!opts->control) {
-            LOGE("--automation-record is incompatible with -n/--no-control");
+            LOGE("%s is incompatible with -n/--no-control", name);
             return false;
         }
-        if (!opts->video_playback) {
-            LOGE("--automation-record requires video playback");
+        if (automation_panel && !opts->window) {
+            LOGE("%s requires a window", name);
+            return false;
+        }
+        if (automation_panel && !opts->video_playback) {
+            LOGE("%s requires video playback", name);
+            return false;
+        }
+        if (!opts->video) {
+            LOGE("%s requires video", name);
             return false;
         }
         if (opts->video_source != SC_VIDEO_SOURCE_DISPLAY) {
-            LOGE("--automation-record requires --video-source=display");
+            LOGE("%s requires --video-source=display", name);
             return false;
         }
         if (opts->hwdec_mode != SC_HWDEC_MODE_DISABLED) {
             // The screenshots are converted from software frames
             if (opts->hwdec_mode != SC_HWDEC_MODE_AUTO) {
-                LOGE("Hardware decoding is not compatible with "
-                     "--automation-record");
-                return false;
-            }
-            LOGI("Automation recording enabled, hardware decoding disabled");
-            opts->hwdec_mode = SC_HWDEC_MODE_DISABLED;
-        }
-    } else if (opts->automation_settle_delay
-                != scrcpy_options_default.automation_settle_delay) {
-        LOGE("--automation-settle-delay requires --automation-record");
-        return false;
-    }
-
-    if (opts->automation_play_dir) {
-        if (opts->automation_record_dir) {
-            LOGE("--automation-play and --automation-record are mutually "
-                 "exclusive");
-            return false;
-        }
-        if (otg) {
-            LOGE("--automation-play is not available in OTG mode");
-            return false;
-        }
-        if (!opts->control) {
-            LOGE("--automation-play is incompatible with -n/--no-control");
-            return false;
-        }
-        if (!opts->video) {
-            LOGE("--automation-play requires video");
-            return false;
-        }
-        if (opts->video_source != SC_VIDEO_SOURCE_DISPLAY) {
-            LOGE("--automation-play requires --video-source=display");
-            return false;
-        }
-        if (opts->hwdec_mode != SC_HWDEC_MODE_DISABLED) {
-            // The screenshots are compared with software frames
-            if (opts->hwdec_mode != SC_HWDEC_MODE_AUTO) {
-                LOGE("Hardware decoding is not compatible with "
-                     "--automation-play");
+                LOGE("Hardware decoding is not compatible with %s", name);
                 return false;
             }
             if (opts->video_playback) {
-                LOGI("Automation replay enabled, hardware decoding disabled");
+                LOGI("Automation enabled, hardware decoding disabled");
             }
             opts->hwdec_mode = SC_HWDEC_MODE_DISABLED;
         }
-    } else {
-        const struct scrcpy_options *def = &scrcpy_options_default;
+    }
+
+    const struct scrcpy_options *def = &scrcpy_options_default;
+    if (!automation_panel
+            && opts->automation_settle_delay != def->automation_settle_delay) {
+        LOGE("--automation-settle-delay requires --automation or "
+             "--automation-record");
+        return false;
+    }
+    if (opts->automation_dir && !automation_panel) {
+        // Only possible with --automation=dir --no-window
+        LOGE("--automation requires a window");
+        return false;
+    }
+    if (!automation_panel && !automation_headless) {
         if (opts->automation_report_dir) {
-            LOGE("--automation-report requires --automation-play");
+            LOGE("--automation-report requires --automation or "
+                 "--automation-play");
             return false;
         }
         if (opts->automation_match_threshold
                 != def->automation_match_threshold) {
-            LOGE("--automation-match-threshold requires --automation-play");
+            LOGE("--automation-match-threshold requires --automation or "
+                 "--automation-play");
             return false;
         }
         if (opts->automation_verify_timeout
                 != def->automation_verify_timeout) {
-            LOGE("--automation-verify-timeout requires --automation-play");
+            LOGE("--automation-verify-timeout requires --automation or "
+                 "--automation-play");
             return false;
         }
     }
@@ -3555,10 +3579,12 @@ validate_args(struct scrcpy_cli_args *args) {
         return false;
     }
 
-    if (opts->automation_record_dir
+    if (opts->window && (opts->automation_gui || opts->automation_record_dir
+                                     || opts->automation_play_dir)
             && opts->mouse_input_mode != SC_MOUSE_INPUT_MODE_SDK) {
-        // UHID and AOA mice work in relative mode (no absolute positions)
-        LOGE("--automation-record requires --mouse=sdk");
+        // UHID and AOA mice work in relative mode: no absolute positions to
+        // record, and the panel cannot be clicked
+        LOGE("The automation panel requires --mouse=sdk");
         return false;
     }
 

@@ -9,9 +9,12 @@ src = [
     'src/automation/action.c',
     'src/automation/action_player.c',
     'src/automation/action_recorder.c',
+    'src/automation/automation.c',
     'src/automation/compare.c',
     'src/automation/file.c',
     'src/automation/json.c',
+    'src/automation/panel.c',
+    'src/automation/panel_layout.c',
     'src/automation/screenshot.c',
     'src/automation/script.c',
     'src/cli.c',
@@ -182,6 +185,9 @@ if usb_support
     dependencies += dependency('libusb-1.0', static: static)
 endif
 
+# Math functions (automation panel)
+dependencies += cc.find_library('m', required: false)
+
 if host_machine.system() == 'windows'
     dependencies += cc.find_library('mingw32')
     dependencies += cc.find_library('ws2_32')
@@ -289,6 +295,7 @@ if get_option('buildtype') == 'debug'
             'src/automation/action.c',
             'src/automation/compare.c',
             'src/automation/json.c',
+            'src/automation/panel_layout.c',
             'src/automation/script.c',
             'src/util/log.c',
             'src/util/strbuf.c',

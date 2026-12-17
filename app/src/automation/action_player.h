@@ -29,8 +29,7 @@
  * sc_automation_script_min_verify_delay()), and fails if no frame matches
  * within the verification timeout. The replay stops on the first failure.
  *
- * When the replay is complete, SC_EVENT_AUTOMATION_REPLAY_PASSED or
- * SC_EVENT_AUTOMATION_REPLAY_FAILED is pushed.
+ * The progress is reported through callbacks, called from the player thread.
  *
  * Threading:
  *  - the frame sink is fed by the video decoder thread;
@@ -40,10 +39,30 @@
 
 struct sc_automation_check_vec SC_VECTOR(struct sc_automation_check);
 
+struct sc_action_player;
+
+struct sc_action_player_callbacks {
+    // Called before replaying the action at position i in the script
+    // (optional)
+    void (*on_action)(struct sc_action_player *ap, size_t i, void *userdata);
+
+    // Called after each check (optional)
+    void (*on_check)(struct sc_action_player *ap,
+                     const struct sc_automation_check *check, void *userdata);
+
+    // Called once at the end of the replay (passed, failed or interrupted),
+    // after the report is written (mandatory)
+    void (*on_ended)(struct sc_action_player *ap,
+                     enum sc_automation_replay_result result, void *userdata);
+};
+
 struct sc_action_player {
     struct sc_frame_sink frame_sink; // frame sink trait
 
     struct sc_controller *controller;
+
+    const struct sc_action_player_callbacks *cbs;
+    void *cbs_userdata;
 
     char *dir;
     char *report_dir; // may be NULL
@@ -75,6 +94,9 @@ struct sc_action_player_params {
     const char *report_dir; // may be NULL
     float match_threshold; // in [0, 1]
     sc_tick verify_timeout;
+
+    const struct sc_action_player_callbacks *cbs;
+    void *cbs_userdata;
 };
 
 /**

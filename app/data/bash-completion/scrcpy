@@ -11,6 +11,8 @@ _scrcpy() {
         --audio-encoder=
         --audio-source=
         --audio-output-buffer=
+        --automation
+        --automation=
         --automation-match-threshold=
         --automation-play=
         --automation-record=

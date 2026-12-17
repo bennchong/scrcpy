@@ -8,7 +8,6 @@
 
 #include "automation/file.h"
 #include "control_msg.h"
-#include "events.h"
 #include "util/file.h"
 #include "util/log.h"
 #include "util/strbuf.h"
@@ -438,6 +437,10 @@ sc_action_player_run_check(struct sc_action_player *ap,
     sc_action_player_check(ap, &check, min_delay);
     log_check(ap, &check);
 
+    if (ap->cbs->on_check) {
+        ap->cbs->on_check(ap, &check, ap->cbs_userdata);
+    }
+
     if (!sc_vector_push(&ap->checks, check)) {
         LOG_OOM();
     }
@@ -511,6 +514,10 @@ run_action_player(void *data) {
     for (size_t i = 0; i < ap->script.count; ++i) {
         const struct sc_automation_action *action = &ap->script.actions[i];
 
+        if (ap->cbs->on_action) {
+            ap->cbs->on_action(ap, i, ap->cbs_userdata);
+        }
+
         if (action->precondition_screenshot[0]) {
             enum sc_automation_check_status status =
                 sc_action_player_run_check(ap, action,
@@ -563,13 +570,11 @@ end:
         case SC_AUTOMATION_REPLAY_PASSED:
             LOGI("Automation: replay PASSED (%" PRIu64 " action(s))",
                  (uint64_t) played);
-            sc_push_event(SC_EVENT_AUTOMATION_REPLAY_PASSED);
             break;
         case SC_AUTOMATION_REPLAY_FAILED:
             LOGE("Automation: replay FAILED (%" PRIu64 "/%" PRIu64
                  " action(s) played)", (uint64_t) played,
                  (uint64_t) ap->script.count);
-            sc_push_event(SC_EVENT_AUTOMATION_REPLAY_FAILED);
             break;
         case SC_AUTOMATION_REPLAY_INTERRUPTED:
             LOGW("Automation: replay interrupted (%" PRIu64 "/%" PRIu64
@@ -577,6 +582,8 @@ end:
                  (uint64_t) ap->script.count);
             break;
     }
+
+    ap->cbs->on_ended(ap, result, ap->cbs_userdata);
 
     return 0;
 }
@@ -634,9 +641,12 @@ bool
 sc_action_player_init(struct sc_action_player *ap,
                       const struct sc_action_player_params *params) {
     assert(params->dir);
+    assert(params->cbs && params->cbs->on_ended);
     assert(params->match_threshold >= 0 && params->match_threshold <= 1);
 
     ap->controller = NULL; // set on start
+    ap->cbs = params->cbs;
+    ap->cbs_userdata = params->cbs_userdata;
     ap->match_threshold = params->match_threshold;
     ap->verify_timeout = params->verify_timeout;
     ap->compare_params.block_size = SC_IMAGE_COMPARE_DEFAULT_BLOCK_SIZE;

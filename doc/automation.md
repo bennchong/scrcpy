@@ -8,13 +8,82 @@ what the device screen looked like once the action had taken effect. On
 replay, scrcpy injects the same gestures and compares the device screen with
 these screenshots.
 
+Recording and replay are controlled from the **automation panel**, shown on
+the right of the device screen in the scrcpy window:
+
+```bash
+scrcpy --automation
+```
+
+```
+┌────────────────────────┬─────────────────────────┐
+│                        │ AUTOMATION              │
+│                        │ [● Record ] [▶ Play  ]  │
+│                        │ [❚❚ Pause ] [■ Stop  ]  │
+│                        │ ● REPLAYING             │
+│     device screen      │ action 2/3              │
+│                        │ rec-20261217-101530     │
+│                        │ RECORDINGS            2 │
+│                        │ rec-20261217-101530     │
+│                        │ rec-20261216-093012     │
+│                        │ CHECKS                2 │
+│                        │   1 pre   ok    100.0%  │
+│                        │   1 tap   ok     99.8%  │
+└────────────────────────┴─────────────────────────┘
+```
+
+A recording or a replay can also be started directly from the command line:
+
 ```bash
 scrcpy --automation-record=my_scenario/   # record clicks
 scrcpy --automation-play=my_scenario/     # replay and verify
 ```
 
 
+## Automation panel
+
+```bash
+scrcpy --automation                # recordings in the current directory
+scrcpy --automation=my_scenarios/  # recordings in my_scenarios/
+```
+
+ - **Record** starts a new recording, in a new directory named after the
+   current date (for example `rec-20261217-101530/`). Then click on the device
+   screen: each gesture is listed under _ACTIONS_.
+ - **Pause** / **Resume** pauses the recording (also <kbd>MOD</kbd>+<kbd>a</kbd>).
+ - **Stop** ends the recording (or the replay). The new recording is added to
+   the list and selected.
+ - **RECORDINGS** lists the recordings of the directory (most recent first):
+   click on one to select it, scroll with the mouse wheel if the list is long.
+ - **Play** replays the selected recording (a double-click on a recording does
+   the same). The result of each check is listed under _CHECKS_ as it happens,
+   with its similarity: `ok` (green), `FAIL` (red) or `ERR` (orange, the
+   screenshot could not be read).
+
+The status shows what is going on (`RECORDING`, `PAUSED`, `REPLAYING`) and the
+outcome of the last session (`RECORDED`, `PASSED`, `FAILED` with the failing
+action, or `STOPPED`).
+
+While replaying, mouse input on the device screen is ignored, so that it does
+not interfere with the replay.
+
+Each replay from the panel writes its [report](#report) to the `report/`
+subdirectory of the recording (replaced on each replay), unless
+`--automation-report` is given.
+
+The recordings created with `--automation-record=dir` or replayed with
+`--automation-play=dir` are also listed, even if they are in another directory.
+The list is refreshed when the window gets the focus.
+
+The options described below (`--automation-settle-delay`,
+`--automation-match-threshold`, `--automation-verify-timeout` and
+`--automation-report`) also apply to the recordings and replays started from
+the panel.
+
+
 ## Record clicks
+
+Click **Record** in the panel, or start recording immediately:
 
 ```bash
 scrcpy --automation-record=my_scenario/
@@ -29,9 +98,9 @@ recorded:
 | Click held for 500 ms or more without moving | `long_press` |
 | Click and move (more than 2% of the screen's smaller dimension) | `swipe` |
 
-When you close scrcpy, the recording is complete. If the last action was less
-than a settle delay ago, scrcpy first waits for its expected result to be
-captured.
+When you click **Stop** (or close scrcpy), the recording is complete. If the
+last action was less than a settle delay ago, scrcpy first waits for its
+expected result to be captured.
 
 The directory is created if needed. If it already contains a recording, scrcpy
 refuses to start, so that nothing is overwritten.
@@ -63,7 +132,7 @@ action. A replay can use it to check that it starts from the right state.
 
 ### Pause and resume
 
-Press <kbd>MOD</kbd>+<kbd>a</kbd> to pause recording. For example, you can
+Click **Pause** or press <kbd>MOD</kbd>+<kbd>a</kbd> to pause recording. For example, you can
 navigate to the starting point of the next part of the scenario without
 recording it. Press <kbd>MOD</kbd>+<kbd>a</kbd> again to resume.
 
@@ -136,6 +205,9 @@ references the `.bmp` files.
 
 ## Replay
 
+Select a recording in the panel and click **Play**, or start the replay
+immediately:
+
 ```bash
 scrcpy --automation-play=my_scenario/
 ```
@@ -149,22 +221,26 @@ scrcpy waits for the first video frame, then for each action of `script.json`:
     `end`. A tap or long press is held for its recorded `duration_ms`.
  3. It waits until the screen matches the `expected_screenshot`.
 
-The replay stops at the first check that fails. When it is complete, scrcpy
-exits:
+The replay stops at the first check that fails.
 
-| Exit code | Meaning |
-|-----------|---------|
-| 0 | all the checks passed |
-| 1 | a check failed, or the replay was interrupted (window closed, <kbd>Ctrl</kbd>+<kbd>c</kbd>, `--time-limit` reached) or another error occurred |
-| 2 | the device disconnected |
+With a window, the result is shown in the panel and scrcpy keeps running, so
+that you can inspect the device, replay again or record something else.
 
-While replaying, you can see the device in the scrcpy window as usual. Avoid
-interacting with it, since that would interfere with the replay. To replay
-without a window (for example in a CI job), add `--no-window`:
+To replay without a window (for example in a CI job), add `--no-window`. Then
+scrcpy exits as soon as the replay is complete:
 
 ```bash
 scrcpy --automation-play=my_scenario/ --no-window --no-audio
 ```
+
+With `--automation-play`, the exit code tells the result of the last replay
+(with a window, when you close it):
+
+| Exit code | Meaning |
+|-----------|---------|
+| 0 | all the checks passed |
+| 1 | a check failed, or the replay was interrupted (window closed before the end, <kbd>Ctrl</kbd>+<kbd>c</kbd>, `--time-limit` reached) or another error occurred |
+| 2 | the device disconnected |
 
 
 ### Screenshot verification
@@ -291,23 +367,29 @@ names (no `/`), relative to the recording directory.
 
 ## Requirements and limitations
 
-### Recording
+### Panel and recording
 
- - Control and video playback must be enabled: `--automation-record` is
-   incompatible with `--no-control`, `--no-video`, `--no-playback`,
-   `--no-window`, `--video-source=camera` and OTG mode.
+ - Control and video playback must be enabled: `--automation` and
+   `--automation-record` are incompatible with `--no-control`, `--no-video`,
+   `--no-playback`, `--no-window`, `--video-source=camera` and OTG mode.
  - The mouse must be in SDK mode (`--mouse=sdk`, the default). UHID and AOA
-   mice work with relative motion, which has no absolute positions to record.
- - Hardware decoding is disabled while recording (screenshots are converted
-   from software-decoded frames). `--hwdec=vaapi` (or another explicit hardware
+   mice work with relative motion, which has no absolute positions to record
+   (and the mouse would be captured, so the panel could not be clicked).
+ - Hardware decoding is disabled (screenshots are converted from
+   software-decoded frames). `--hwdec=vaapi` (or another explicit hardware
    decoder) is rejected.
+ - The window keeps the panel on the right: its aspect ratio is not locked to
+   the device screen (`--window-aspect-ratio-lock` has no effect), and
+   `--window-width` sets the width of the device screen area.
 
 ### Replay
 
  - Control and video must be enabled: `--automation-play` is incompatible with
-   `--no-control`, `--no-video`, `--video-source=camera` and OTG mode. Unlike
-   recording, it works with `--no-window` and `--no-playback`.
- - `--automation-play` and `--automation-record` cannot be used together.
+   `--no-control`, `--no-video`, `--video-source=camera` and OTG mode. With
+   `--no-window`, the replay runs without the panel (and any mouse mode is
+   accepted).
+ - `--automation-play` and `--automation-record` cannot be used together (but
+   both recording and replay are available from the panel).
  - Hardware decoding is disabled, as for recording.
  - The gestures are replayed as recorded, so the device must start from the
    same state. Record a precondition (the first action always has one) to

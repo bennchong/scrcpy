@@ -374,6 +374,8 @@ struct scrcpy_options {
     bool flex_display;
     bool ignore_video_encoder_constraints;
     bool update_terminal_title;
+    bool automation_gui; // show the automation panel
+    const char *automation_dir; // where the panel creates recordings
     const char *automation_record_dir;
     sc_tick automation_settle_delay;
     const char *automation_play_dir;

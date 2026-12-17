@@ -178,6 +178,10 @@ sc_action_recorder_process_job(struct sc_action_recorder *ar,
     }
 
     sc_action_recorder_write_script(ar);
+
+    if (ar->cbs->on_action) {
+        ar->cbs->on_action(ar, action, ar->cbs_userdata);
+    }
 }
 
 static int
@@ -225,6 +229,8 @@ run_action_recorder(void *data) {
              (uint64_t) ar->actions.size, ar->dir);
     }
 
+    ar->cbs->on_ended(ar, ar->cbs_userdata);
+
     return 0;
 }
 
@@ -249,6 +255,7 @@ bool
 sc_action_recorder_init(struct sc_action_recorder *ar,
                         const struct sc_action_recorder_params *params) {
     assert(params->dir);
+    assert(params->cbs && params->cbs->on_ended);
 
     if (!sc_action_recorder_prepare_dir(params->dir)) {
         return false;
@@ -277,6 +284,8 @@ sc_action_recorder_init(struct sc_action_recorder *ar,
     }
 
     ar->settle_delay = params->settle_delay;
+    ar->cbs = params->cbs;
+    ar->cbs_userdata = params->cbs_userdata;
     ar->format = sc_screenshot_get_best_format();
     ar->stopped = false;
     ar->has_frame = false;

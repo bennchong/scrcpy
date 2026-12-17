@@ -53,8 +53,25 @@ struct sc_action_recorder_job {
 struct sc_action_recorder_job_queue SC_VECDEQUE(struct sc_action_recorder_job);
 struct sc_automation_action_vec SC_VECTOR(struct sc_automation_action);
 
+struct sc_action_recorder;
+
+struct sc_action_recorder_callbacks {
+    // Called (from the recorder thread) once an action and its expected result
+    // screenshot are written (optional)
+    void (*on_action)(struct sc_action_recorder *ar,
+                      const struct sc_automation_action *action,
+                      void *userdata);
+
+    // Called (from the recorder thread) once the recorder is stopped and all
+    // the files are written (mandatory)
+    void (*on_ended)(struct sc_action_recorder *ar, void *userdata);
+};
+
 struct sc_action_recorder {
     struct sc_frame_sink frame_sink; // frame sink trait
+
+    const struct sc_action_recorder_callbacks *cbs;
+    void *cbs_userdata;
 
     char *dir;
     sc_tick settle_delay;
@@ -102,7 +119,18 @@ struct sc_action_recorder {
 struct sc_action_recorder_params {
     const char *dir;
     sc_tick settle_delay;
+
+    const struct sc_action_recorder_callbacks *cbs;
+    void *cbs_userdata;
 };
+
+/**
+ * Return true if the recorder is paused (main thread)
+ */
+static inline bool
+sc_action_recorder_is_paused(const struct sc_action_recorder *ar) {
+    return ar->ui.paused;
+}
 
 bool
 sc_action_recorder_init(struct sc_action_recorder *ar,

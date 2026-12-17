@@ -8,6 +8,7 @@
 #include "automation/action.h"
 #include "automation/compare.h"
 #include "automation/json.h"
+#include "automation/panel_layout.h"
 #include "automation/script.h"
 #include "util/strbuf.h"
 
@@ -601,6 +602,95 @@ static void test_report_json(void) {
     free(buf.s);
 }
 
+static void test_panel_layout(void) {
+    // Density 1: text scale 2, characters of 16 pixels
+    assert(sc_automation_panel_get_scale(1.0f) == 2);
+    assert(sc_automation_panel_get_scale(2.0f) == 3);
+    assert(sc_automation_panel_get_scale(0.5f) == 1);
+    assert(sc_automation_panel_get_width(1.0f)
+            == SC_AUTOMATION_PANEL_COLUMNS * 8 * 2);
+
+    float width = sc_automation_panel_get_width(1.0f);
+    SDL_FRect rect = {1000, 0, width, 800};
+    struct sc_automation_panel_layout l;
+    sc_automation_panel_compute_layout(&l, &rect, 1.0f);
+
+    assert(l.scale == 2);
+    assert(l.ch == 16);
+    // One character of padding on each side
+    assert(l.columns == SC_AUTOMATION_PANEL_COLUMNS - 2);
+
+    // Buttons: 2x2 grid inside the panel, without overlap
+    assert(l.record.x >= rect.x && l.record.y > l.title_y);
+    assert(l.play.x >= l.record.x + l.record.w);
+    assert(l.play.x + l.play.w <= rect.x + rect.w);
+    assert(l.pause.y >= l.record.y + l.record.h);
+    assert(l.stop.x == l.play.x && l.stop.y == l.pause.y);
+
+    // Sections below the buttons, in order, inside the panel
+    assert(l.status_y >= l.pause.y + l.pause.h);
+    assert(l.recordings_title_y > l.status_y);
+    assert(l.recordings.y > l.recordings_title_y);
+    assert(l.recordings_rows == SC_AUTOMATION_PANEL_RECORDINGS_ROWS);
+    assert(l.results.y >= l.recordings.y + l.recordings.h);
+    assert(l.results_rows > 0);
+    assert(l.results.y + l.results.h <= rect.y + rect.h);
+
+    // A small panel: the lists shrink, but nothing goes outside
+    SDL_FRect small = {0, 0, width, 300};
+    struct sc_automation_panel_layout s;
+    sc_automation_panel_compute_layout(&s, &small, 1.0f);
+    assert(s.results_rows == 0);
+    assert(s.recordings.y + s.recordings.h <= small.h);
+}
+
+static void test_panel_hit_test(void) {
+    float width = sc_automation_panel_get_width(1.0f);
+    SDL_FRect rect = {500, 0, width, 800};
+    struct sc_automation_panel_layout l;
+    sc_automation_panel_compute_layout(&l, &rect, 1.0f);
+
+    struct sc_automation_panel_item item;
+#define CENTER(R) (R).x + (R).w / 2, (R).y + (R).h / 2
+    item = sc_automation_panel_hit_test(&l, CENTER(l.record), 0, 0);
+    assert(item.type == SC_AUTOMATION_PANEL_ITEM_RECORD);
+    item = sc_automation_panel_hit_test(&l, CENTER(l.play), 0, 0);
+    assert(item.type == SC_AUTOMATION_PANEL_ITEM_PLAY);
+    item = sc_automation_panel_hit_test(&l, CENTER(l.pause), 0, 0);
+    assert(item.type == SC_AUTOMATION_PANEL_ITEM_PAUSE);
+    item = sc_automation_panel_hit_test(&l, CENTER(l.stop), 0, 0);
+    assert(item.type == SC_AUTOMATION_PANEL_ITEM_STOP);
+#undef CENTER
+
+    // Between the buttons
+    float gap_x = l.record.x + l.record.w + 1;
+    item = sc_automation_panel_hit_test(&l, gap_x, l.record.y + 5, 0, 0);
+    assert(item.type == SC_AUTOMATION_PANEL_ITEM_NONE);
+
+    // Title
+    item = sc_automation_panel_hit_test(&l, rect.x + 20, l.title_y + 2, 0, 0);
+    assert(item.type == SC_AUTOMATION_PANEL_ITEM_NONE);
+
+    // Recordings: row 1 with the list scrolled by 2 is entry 3
+    float x = l.recordings.x + 10;
+    float y = l.recordings.y + l.line * 1.5f;
+    item = sc_automation_panel_hit_test(&l, x, y, 2, 10);
+    assert(item.type == SC_AUTOMATION_PANEL_ITEM_RECORDINGS);
+    assert(item.index == 3);
+
+    // Row without entry
+    item = sc_automation_panel_hit_test(&l, x, y, 0, 1);
+    assert(item.type == SC_AUTOMATION_PANEL_ITEM_RECORDINGS);
+    assert(item.index == SIZE_MAX);
+
+    item = sc_automation_panel_hit_test(&l, x, l.results.y + 1, 0, 0);
+    assert(item.type == SC_AUTOMATION_PANEL_ITEM_RESULTS);
+
+    // Outside the panel
+    item = sc_automation_panel_hit_test(&l, 10, 10, 0, 0);
+    assert(item.type == SC_AUTOMATION_PANEL_ITEM_NONE);
+}
+
 int main(int argc, char *argv[]) {
     (void) argc;
     (void) argv;
@@ -622,5 +712,7 @@ int main(int argc, char *argv[]) {
     test_image_compare();
     test_image_compare_scaled();
     test_report_json();
+    test_panel_layout();
+    test_panel_hit_test();
     return 0;
 }
