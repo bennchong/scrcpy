@@ -59,6 +59,13 @@ sc_automation_scale_point(struct sc_point point, struct sc_size from,
  * Return the point at time t of a linear gesture from start to end lasting
  * duration
  */
+/**
+ * Offset a point by (dx, dy), keeping it inside a screen of the given size
+ */
+struct sc_point
+sc_automation_offset_point(struct sc_point point, struct sc_size size,
+                           int32_t dx, int32_t dy);
+
 struct sc_point
 sc_automation_interpolate(struct sc_point start, struct sc_point end,
                           sc_tick t, sc_tick duration);

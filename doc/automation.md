@@ -76,8 +76,8 @@ The recordings created with `--automation-record=dir` or replayed with
 The list is refreshed when the window gets the focus.
 
 The options described below (`--automation-settle-delay`,
-`--automation-match-threshold`, `--automation-verify-timeout` and
-`--automation-report`) also apply to the recordings and replays started from
+`--automation-match-threshold`, `--automation-verify-timeout`,
+`--automation-jitter` and `--automation-report`) also apply to the recordings and replays started from
 the panel.
 
 
@@ -281,6 +281,30 @@ compared after scaling, as long as the aspect ratio is the same (within 2%).
 For example, a scenario recorded with `--max-size=1024` can be replayed
 without it. If the aspect ratio differs (another device model, or another
 orientation), the check fails.
+
+
+### Position jitter
+
+By default, the gestures are replayed at exactly the recorded positions. To
+vary them between runs, offset each gesture by a random amount of at most a
+few pixels on each axis:
+
+```bash
+scrcpy --automation-play=my_scenario/ --automation-jitter=5
+```
+
+The offset is in pixels of the video frame (with `--max-size`, a frame pixel
+can be larger than a device pixel). A tap or a long press is moved as a whole
+(press and release at the same offset), so it stays a tap; the start and the
+end of a swipe are moved independently. Positions are kept inside the screen.
+
+This also checks that a scenario does not depend on hitting an exact pixel.
+Keep the jitter well below the size of the targets (buttons, list items),
+otherwise a tap may miss its target and the replay fail. The value is limited
+to 100 pixels.
+
+Note that this only varies the positions: the replayed gestures are still
+injected by scrcpy, with the recorded timing and straight-line swipes.
 
 
 ### Report

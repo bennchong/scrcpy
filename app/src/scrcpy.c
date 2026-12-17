@@ -502,6 +502,7 @@ scrcpy(struct scrcpy_options *options) {
             .settle_delay = options->automation_settle_delay,
             .match_threshold = options->automation_match_threshold,
             .verify_timeout = options->automation_verify_timeout,
+            .jitter = options->automation_jitter,
             .headless = !automation_panel,
             .can_record =
                 options->mouse_input_mode == SC_MOUSE_INPUT_MODE_SDK,

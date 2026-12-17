@@ -602,6 +602,26 @@ static void test_report_json(void) {
     free(buf.s);
 }
 
+static void test_offset_point(void) {
+    struct sc_size size = {1080, 2400};
+    struct sc_point p = {500, 1000};
+
+    struct sc_point r = sc_automation_offset_point(p, size, 3, -4);
+    assert(r.x == 503 && r.y == 996);
+
+    r = sc_automation_offset_point(p, size, 0, 0);
+    assert(r.x == 500 && r.y == 1000);
+
+    // Clamped to the screen
+    struct sc_point corner = {1, 2398};
+    r = sc_automation_offset_point(corner, size, -5, 5);
+    assert(r.x == 0 && r.y == 2399);
+
+    struct sc_point origin = {0, 0};
+    r = sc_automation_offset_point(origin, size, -10, -10);
+    assert(r.x == 0 && r.y == 0);
+}
+
 static void test_panel_layout(void) {
     // Density 1: text scale 2, characters of 16 pixels
     assert(sc_automation_panel_get_scale(1.0f) == 2);
@@ -712,6 +732,7 @@ int main(int argc, char *argv[]) {
     test_image_compare();
     test_image_compare_scaled();
     test_report_json();
+    test_offset_point();
     test_panel_layout();
     test_panel_hit_test();
     return 0;

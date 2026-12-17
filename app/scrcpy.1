@@ -102,6 +102,14 @@ The panel is also shown with \fB\-\-automation\-record\fR, and with \fB\-\-autom
 Hardware decoding is disabled.
 
 .TP
+.BI "\-\-automation\-jitter " px
+During a replay, offset each gesture by a random amount of at most the given number of pixels (of the video frame) on each axis, so that the positions vary between runs. A tap or a long press is moved as a whole; the start and the end of a swipe are moved independently.
+
+Keep it smaller than the targets of the scenario (buttons, list items).
+
+Default is 0 (disabled).
+
+.TP
 .BI "\-\-automation\-match\-threshold " percent
 Set the minimal similarity (in percent) between the device screen and a recorded screenshot for a replay check to pass.
 

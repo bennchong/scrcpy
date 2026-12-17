@@ -133,6 +133,7 @@ const struct scrcpy_options scrcpy_options_default = {
     .automation_report_dir = NULL,
     .automation_match_threshold = 0.995f,
     .automation_verify_timeout = SC_TICK_FROM_MS(5000),
+    .automation_jitter = 0,
 };
 
 enum sc_orientation

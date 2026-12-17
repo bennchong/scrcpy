@@ -239,6 +239,18 @@ sc_automation_scale_point(struct sc_point point, struct sc_size from,
 }
 
 struct sc_point
+sc_automation_offset_point(struct sc_point point, struct sc_size size,
+                           int32_t dx, int32_t dy) {
+    assert(size.width && size.height);
+    int64_t x = (int64_t) point.x + dx;
+    int64_t y = (int64_t) point.y + dy;
+    return (struct sc_point) {
+        .x = CLAMP(x, 0, (int64_t) size.width - 1),
+        .y = CLAMP(y, 0, (int64_t) size.height - 1),
+    };
+}
+
+struct sc_point
 sc_automation_interpolate(struct sc_point start, struct sc_point end,
                           sc_tick t, sc_tick duration) {
     if (duration <= 0 || t >= duration) {

@@ -295,6 +295,7 @@ sc_automation_create_player(struct sc_automation *a, const char *dir,
         .report_dir = report_dir,
         .match_threshold = a->match_threshold,
         .verify_timeout = a->verify_timeout,
+        .jitter = a->jitter,
         .cbs = &player_cbs,
         .cbs_userdata = a,
     };
@@ -595,6 +596,7 @@ sc_automation_init(struct sc_automation *a,
     a->settle_delay = params->settle_delay;
     a->match_threshold = params->match_threshold;
     a->verify_timeout = params->verify_timeout;
+    a->jitter = params->jitter;
     a->headless = params->headless;
     a->can_record = params->can_record;
     a->replay_requested = !!params->play_dir;

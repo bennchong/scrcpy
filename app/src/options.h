@@ -382,6 +382,7 @@ struct scrcpy_options {
     const char *automation_report_dir;
     float automation_match_threshold; // in [0, 1]
     sc_tick automation_verify_timeout;
+    uint16_t automation_jitter; // in pixels
 };
 
 extern const struct scrcpy_options scrcpy_options_default;

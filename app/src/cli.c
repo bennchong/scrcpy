@@ -120,6 +120,7 @@ enum {
     OPT_AUTOMATION_REPORT,
     OPT_AUTOMATION_MATCH_THRESHOLD,
     OPT_AUTOMATION_VERIFY_TIMEOUT,
+    OPT_AUTOMATION_JITTER,
 };
 
 struct sc_option {
@@ -271,6 +272,19 @@ static const struct sc_option options[] = {
                 "is the current directory), and the recordings it contains "
                 "are listed in the panel.\n"
                 "Hardware decoding is disabled.",
+    },
+    {
+        .longopt_id = OPT_AUTOMATION_JITTER,
+        .longopt = "automation-jitter",
+        .argdesc = "px",
+        .text = "During a replay, offset each gesture by a random amount of "
+                "at most the given number of pixels (of the video frame) on "
+                "each axis, so that the positions vary between runs. A tap "
+                "or a long press is moved as a whole; the start and the end "
+                "of a swipe are moved independently.\n"
+                "Keep it smaller than the targets of the scenario (buttons, "
+                "list items).\n"
+                "Default is 0 (disabled).",
     },
     {
         .longopt_id = OPT_AUTOMATION_MATCH_THRESHOLD,
@@ -2421,6 +2435,19 @@ parse_automation_verify_timeout(const char *s, sc_tick *tick) {
     return true;
 }
 
+static bool
+parse_automation_jitter(const char *s, uint16_t *jitter) {
+    long value;
+    bool ok = parse_integer_arg(s, &value, false, 0, 100,
+                                "automation jitter");
+    if (!ok) {
+        return false;
+    }
+
+    *jitter = value;
+    return true;
+}
+
 // Parse a percentage like "99" or "99.5" (independently of the locale)
 static bool
 parse_automation_match_threshold(const char *s, float *ratio) {
@@ -3144,6 +3171,12 @@ parse_args_with_getopt(struct scrcpy_cli_args *args, int argc, char *argv[],
                     return false;
                 }
                 break;
+            case OPT_AUTOMATION_JITTER:
+                if (!parse_automation_jitter(optarg,
+                                             &opts->automation_jitter)) {
+                    return false;
+                }
+                break;
             case OPT_AUTOMATION_VERIFY_TIMEOUT:
                 if (!parse_automation_verify_timeout(
                         optarg, &opts->automation_verify_timeout)) {
@@ -3390,6 +3423,11 @@ validate_args(struct scrcpy_cli_args *args) {
         if (opts->automation_verify_timeout
                 != def->automation_verify_timeout) {
             LOGE("--automation-verify-timeout requires --automation or "
+                 "--automation-play");
+            return false;
+        }
+        if (opts->automation_jitter) {
+            LOGE("--automation-jitter requires --automation or "
                  "--automation-play");
             return false;
         }

@@ -13,6 +13,7 @@
 #include "controller.h"
 #include "trait/frame_sink.h"
 #include "util/thread.h"
+#include "util/rand.h"
 #include "util/tick.h"
 #include "util/vector.h"
 
@@ -68,6 +69,8 @@ struct sc_action_player {
     char *report_dir; // may be NULL
     float match_threshold; // in [0, 1]
     sc_tick verify_timeout;
+    uint16_t jitter; // max random offset of the gestures, in pixels
+    struct sc_rand rand; // only accessed from the player thread
     struct sc_image_compare_params compare_params;
     enum sc_screenshot_format report_format;
 
@@ -94,6 +97,9 @@ struct sc_action_player_params {
     const char *report_dir; // may be NULL
     float match_threshold; // in [0, 1]
     sc_tick verify_timeout;
+    // If not 0, offset each gesture by a random amount in [-jitter, jitter]
+    // pixels (of the current video frame) on each axis
+    uint16_t jitter;
 
     const struct sc_action_player_callbacks *cbs;
     void *cbs_userdata;

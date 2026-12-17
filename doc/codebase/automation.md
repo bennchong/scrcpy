@@ -169,6 +169,11 @@ Design choices:
   video size, so the recorded `screen_size` cannot be sent as is. The player
   scales `start`/`end` from the recorded size to the size of the latest frame
   (`sc_automation_scale_point`: round to nearest, then clamp).
+- **Jitter** (`--automation-jitter=px`, 0 by default): after scaling, the
+  player offsets each gesture by a random amount in `[-px, px]` on each axis
+  (`sc_rand`, owned by the player thread), clamped to the screen
+  (`sc_automation_offset_point`). Taps and long presses use one offset for
+  press and release (so they are not classified as swipes); a swipe gets two.
 - **Touch events**: `SC_POINTER_ID_GENERIC_FINGER`, pressure 1 (0 on UP), no
   buttons, like a click from the input manager. UP is always sent, even if an
   earlier message failed, so a finger is never left pressed on the device.

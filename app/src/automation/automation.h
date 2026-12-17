@@ -94,6 +94,7 @@ struct sc_automation {
     sc_tick settle_delay;
     float match_threshold;
     sc_tick verify_timeout;
+    uint16_t jitter;
     bool headless; // no panel, exit at the end of the replay
     bool can_record; // recording requires an absolute (SDK) mouse
     bool replay_requested; // a replay was requested on start
@@ -152,6 +153,8 @@ struct sc_automation_params {
     sc_tick settle_delay;
     float match_threshold; // in [0, 1]
     sc_tick verify_timeout;
+    // Max random offset of the replayed gestures, in pixels (0 to disable)
+    uint16_t jitter;
     // No window: replay play_dir and exit
     bool headless;
     bool can_record;

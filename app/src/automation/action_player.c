@@ -115,6 +115,15 @@ sc_action_player_send_touch(struct sc_action_player *ap,
 }
 
 // Return false on error or if stopped
+// Random offset in [-jitter, jitter] on each axis
+static void
+sc_action_player_random_offset(struct sc_action_player *ap, int32_t *dx,
+                               int32_t *dy) {
+    uint32_t range = 2 * (uint32_t) ap->jitter + 1;
+    *dx = (int32_t) (sc_rand_u32(&ap->rand) % range) - ap->jitter;
+    *dy = (int32_t) (sc_rand_u32(&ap->rand) % range) - ap->jitter;
+}
+
 static bool
 sc_action_player_play_gesture(struct sc_action_player *ap,
                               const struct sc_automation_action *action) {
@@ -131,6 +140,22 @@ sc_action_player_play_gesture(struct sc_action_player *ap,
 
     struct sc_point start = sc_automation_scale_point(action->start, rec, size);
     struct sc_point end = sc_automation_scale_point(action->end, rec, size);
+
+    if (ap->jitter) {
+        // Do not replay the exact same positions on each run. A tap or a long
+        // press keeps the same offset for press and release, so that it is
+        // not turned into a (tiny) swipe.
+        int32_t dx, dy;
+        sc_action_player_random_offset(ap, &dx, &dy);
+        start = sc_automation_offset_point(start, size, dx, dy);
+        if (action->type == SC_AUTOMATION_ACTION_SWIPE) {
+            sc_action_player_random_offset(ap, &dx, &dy);
+        }
+        end = sc_automation_offset_point(end, size, dx, dy);
+        LOGD("Automation: action %u jittered to (%" PRIi32 ",%" PRIi32 ") -> "
+             "(%" PRIi32 ",%" PRIi32 ")", action->index, start.x, start.y,
+             end.x, end.y);
+    }
 
     sc_tick t0 = sc_tick_now();
     if (!sc_action_player_send_touch(ap, AMOTION_EVENT_ACTION_DOWN, start,
@@ -649,6 +674,8 @@ sc_action_player_init(struct sc_action_player *ap,
     ap->cbs_userdata = params->cbs_userdata;
     ap->match_threshold = params->match_threshold;
     ap->verify_timeout = params->verify_timeout;
+    ap->jitter = params->jitter;
+    sc_rand_init(&ap->rand);
     ap->compare_params.block_size = SC_IMAGE_COMPARE_DEFAULT_BLOCK_SIZE;
     ap->compare_params.tolerance = SC_IMAGE_COMPARE_DEFAULT_TOLERANCE;
     ap->report_format = sc_screenshot_get_best_format();
@@ -706,9 +733,9 @@ sc_action_player_init(struct sc_action_player *ap,
     ap->frame_sink.ops = &ops;
 
     LOGI("Automation: loaded %" PRIu64 " action(s) from %s (match threshold: "
-         "%.2f%%, verify timeout: %" PRIi64 " ms)",
+         "%.2f%%, verify timeout: %" PRIi64 " ms, jitter: %" PRIu16 " px)",
          (uint64_t) ap->script.count, ap->dir, ap->match_threshold * 100,
-         (int64_t) SC_TICK_TO_MS(ap->verify_timeout));
+         (int64_t) SC_TICK_TO_MS(ap->verify_timeout), ap->jitter);
 
     return true;
 
